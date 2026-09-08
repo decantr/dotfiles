@@ -803,6 +803,72 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 
 -- ============================================================
+-- KEYMAP CHEATSHEET
+-- ============================================================
+-- Every keymap records the id of the script that created it. A throwaway map
+-- reveals this file's id, which is what separates our keys from the Nvim
+-- defaults and from anything a plugin sets.
+local config_sid = (function()
+	local probe = "<Plug>(cfgKeymapProbe)"
+	vim.keymap.set("n", probe, "<Nop>")
+	local sid
+	for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+		if m.lhs == probe then
+			sid = m.sid
+		end
+	end
+	pcall(vim.keymap.del, "n", probe)
+	return sid
+end)()
+
+local function keymapEntries()
+	local entries, seen = {}, {}
+	for _, mode in ipairs({ "n", "i", "v", "t" }) do
+		local maps = vim.api.nvim_get_keymap(mode)
+		vim.list_extend(maps, vim.api.nvim_buf_get_keymap(0, mode))
+		for _, m in ipairs(maps) do
+			local key = mode .. m.lhs
+			if m.sid == config_sid and m.desc and not seen[key] and not m.lhs:match("^<Plug>") then
+				seen[key] = true
+				local leader, prefix, lhs = vim.g.mapleader, "", m.lhs
+				while leader and leader ~= "" and vim.startswith(lhs, leader) do
+					prefix, lhs = prefix .. "<leader>", lhs:sub(#leader + 1)
+				end
+				lhs = prefix .. lhs
+				table.insert(entries, { mode = mode, lhs = lhs, raw = m.lhs, desc = m.desc })
+			end
+		end
+	end
+
+	table.sort(entries, function(a, b)
+		if a.mode ~= b.mode then
+			return a.mode < b.mode
+		end
+		return a.lhs < b.lhs
+	end)
+	return entries
+end
+
+local function showKeymaps()
+	local entries = keymapEntries()
+	local items, lookup = {}, {}
+	for _, entry in ipairs(entries) do
+		local item = ("%s  %-24s %s"):format(entry.mode, entry.lhs, entry.desc)
+		table.insert(items, item)
+		lookup[item] = entry
+	end
+
+	pick("Keymaps", items, function(item)
+		local entry = lookup[item]
+		if entry and entry.mode == "n" then
+			vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(entry.raw, true, false, true), "m", false)
+		end
+	end)
+end
+
+map("n", "<leader>?", showKeymaps, { desc = "keymap cheatsheet" })
+
+-- ============================================================
 -- PLUGINS
 -- ============================================================
 -- `vim.pack` is built in: add sources here, then `:lua vim.pack.update()`.
