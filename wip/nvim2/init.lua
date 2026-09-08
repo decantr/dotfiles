@@ -239,20 +239,75 @@ local function updateBranch(buf)
 end
 local git_ns = vim.api.nvim_create_namespace("cfg.git")
 
--- `git diff -U0` compares HEAD against the file on disk, so signs are only
--- ever stale between an edit and the next write. `:help @@` hunk header:
+-- Diff against HEAD, not the index, so staging a change does not blank the gutter.
+-- Signs are only stale between an edit and the next write, because git reads the
+-- file from disk. `:help @@` hunk header:
 --   @@ -old_start,old_count +new_start,new_count @@
+local function applyGitSigns(buf, signs, counts)
+	vim.schedule(function()
+		if not vim.api.nvim_buf_is_valid(buf) then
+			return
+		end
+		vim.api.nvim_buf_clear_namespace(buf, git_ns, 0, -1)
+		vim.b[buf].git_diff = counts
+		vim.cmd.redrawstatus()
+
+		local last = vim.api.nvim_buf_line_count(buf)
+		for _, sign in ipairs(signs or {}) do
+			if sign[1] <= last then
+				vim.api.nvim_buf_set_extmark(buf, git_ns, sign[1] - 1, 0, {
+					sign_text = sign[2],
+					sign_hl_group = sign[3],
+				})
+			end
+		end
+	end)
+end
+
+-- git knows nothing about an untracked file, so treat every line as new.
+local function markUntracked(buf)
+	vim.schedule(function()
+		if not vim.api.nvim_buf_is_valid(buf) then
+			return
+		end
+		local signs = {}
+		for lnum = 1, vim.api.nvim_buf_line_count(buf) do
+			table.insert(signs, { lnum, "+", "Added" })
+		end
+		applyGitSigns(buf, signs, { added = #signs, changed = 0, removed = 0 })
+	end)
+end
+
 local function updateGitSigns(buf)
 	local name = vim.api.nvim_buf_get_name(buf)
-	if name == "" or vim.bo[buf].buftype ~= "" then
+	if name == "" or vim.bo[buf].buftype ~= "" or vim.uv.fs_stat(name) == nil then
 		return
 	end
 
-	local cmd = { "git", "-C", vim.fs.dirname(name), "--no-pager", "diff", "--no-color", "--no-ext-diff", "-U0", "--", name }
+	local dir = vim.fs.dirname(name)
+	local cmd = { "git", "-C", dir, "--no-pager", "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0", "--", name }
 	vim.system(cmd, { text = true }, function(res)
+		if res.code ~= 0 then
+			return applyGitSigns(buf, {}, nil)
+		end
+
+		local stdout = res.stdout or ""
+		if vim.trim(stdout) == "" then
+			-- Either the file matches HEAD or git has never seen it; only one of
+			-- those deserves signs, so ask before clearing.
+			vim.system({ "git", "-C", dir, "ls-files", "--error-unmatch", "--", name }, { text = true }, function(tracked)
+				if tracked.code == 0 then
+					applyGitSigns(buf, {}, { added = 0, changed = 0, removed = 0 })
+				else
+					markUntracked(buf)
+				end
+			end)
+			return
+		end
+
 		local signs = {}
 		local counts = { added = 0, changed = 0, removed = 0 }
-		for _, line in ipairs(vim.split(res.stdout or "", "\n", { trimempty = true })) do
+		for _, line in ipairs(vim.split(stdout, "\n", { trimempty = true })) do
 			local old_count, new_start, new_count = line:match("^@@ %-%d+,?(%d*) %+(%d+),?(%d*) @@")
 			if new_start then
 				old_count = tonumber(old_count) or 1
@@ -276,26 +331,7 @@ local function updateGitSigns(buf)
 			end
 		end
 
-		vim.schedule(function()
-			if not vim.api.nvim_buf_is_valid(buf) then
-				return
-			end
-			vim.api.nvim_buf_clear_namespace(buf, git_ns, 0, -1)
-			vim.b[buf].git_diff = res.code == 0 and counts or nil
-			vim.cmd.redrawstatus()
-			if res.code ~= 0 then
-				return
-			end
-			local last = vim.api.nvim_buf_line_count(buf)
-			for _, sign in ipairs(signs) do
-				if sign[1] <= last then
-					vim.api.nvim_buf_set_extmark(buf, git_ns, sign[1] - 1, 0, {
-						sign_text = sign[2],
-						sign_hl_group = sign[3],
-					})
-				end
-			end
-		end)
+		applyGitSigns(buf, signs, counts)
 	end)
 end
 
