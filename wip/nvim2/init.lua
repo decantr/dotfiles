@@ -13,7 +13,7 @@ vim.g.have_nerd_font = false
 
 vim.o.number = true
 vim.o.relativenumber = true
-vim.o.signcolumn = "number"
+vim.o.signcolumn = "yes"
 vim.o.cursorline = true
 vim.o.scrolloff = 8
 vim.o.smoothscroll = true
@@ -36,7 +36,7 @@ vim.o.ignorecase = true
 vim.o.smartcase = true
 vim.o.inccommand = "split"
 vim.o.list = true
-vim.opt.listchars = { tab = "» ", trail = "·", nbsp = "␣" }
+vim.opt.listchars = { tab = "  ", trail = "·", nbsp = "␣" } -- tabs are the norm here, so only mark the unusual
 vim.opt.fillchars = { eob = " ", fold = " " }
 vim.opt.diffopt:append("linematch:60")
 vim.opt.shortmess:append("cI")
@@ -96,16 +96,31 @@ function _G.statusDiagnostics()
 	return table.concat(parts, " ")
 end
 
-function _G.statusBranch()
-	local branch = vim.b.git_branch
-	return branch and ("@" .. branch) or ""
+-- Buffer value first, so a file from another repo is reported correctly;
+-- the cwd value keeps netrw, help and empty buffers from going blank.
+function _G.statusGit()
+	local parts = {}
+	local branch = vim.b.git_branch or vim.g.git_branch
+	if branch then
+		table.insert(parts, "@" .. branch)
+	end
+
+	local diff = vim.b.git_diff
+	if diff then
+		for _, item in ipairs({ { "+", diff.added }, { "~", diff.changed }, { "-", diff.removed } }) do
+			if item[2] > 0 then
+				table.insert(parts, item[1] .. item[2])
+			end
+		end
+	end
+	return table.concat(parts, " ")
 end
 
 vim.o.statusline = table.concat({
 	" %<%f %h%m%r",
 	"%=",
 	"%{v:lua.statusDiagnostics()}",
-	"  %{v:lua.statusBranch()}",
+	"  %{v:lua.statusGit()}",
 	"  %{&filetype}",
 	"  %l:%v %P ",
 })
@@ -125,12 +140,10 @@ map("n", "<C-j>", "<C-w><C-j>", { desc = "focus lower window" })
 map("n", "<C-k>", "<C-w><C-k>", { desc = "focus upper window" })
 map("n", "<C-l>", "<C-w><C-l>", { desc = "focus right window" })
 
+-- Picker and explorer keymaps live in the FILE PICKER & EXPLORER section below.
+
 map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "leave terminal mode" })
 
-map("n", "<leader>e", "<cmd>Explore<CR>", { desc = "file explorer" })
-map("n", "<leader>f", ":find ", { desc = "find file" })
-map("n", "<leader>b", ":buffer ", { desc = "switch buffer" })
-map("n", "<leader>g", ":silent grep! ", { desc = "grep into quickfix" })
 map("n", "<leader>s", ":%s/\\<<C-r><C-w>\\>//g<Left><Left>", { desc = "substitute word under cursor" })
 map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "diagnostics to loclist" })
 map("n", "<leader>w", "<cmd>write<CR>", { desc = "write buffer" })
@@ -199,27 +212,98 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 })
 
 -- Async so a slow repo never blocks entering a buffer.
-local function updateBranch(buf)
-	local name = vim.api.nvim_buf_get_name(buf)
-	if name == "" or vim.bo[buf].buftype ~= "" then
-		return
-	end
-	vim.system({ "git", "-C", vim.fs.dirname(name), "branch", "--show-current" }, { text = true }, function(res)
+local function readBranch(dir, apply)
+	vim.system({ "git", "-C", dir, "branch", "--show-current" }, { text = true }, function(res)
+		local branch = vim.trim(res.stdout or "")
 		vim.schedule(function()
-			if not vim.api.nvim_buf_is_valid(buf) then
-				return
-			end
-			local branch = vim.trim(res.stdout or "")
-			vim.b[buf].git_branch = (res.code == 0 and branch ~= "") and branch or nil
+			apply((res.code == 0 and branch ~= "") and branch or nil)
 			vim.cmd.redrawstatus()
 		end)
 	end)
 end
 
+local function updateBranch(buf)
+	readBranch(vim.uv.cwd(), function(branch)
+		vim.g.git_branch = branch
+	end)
+
+	local name = vim.api.nvim_buf_get_name(buf)
+	if name == "" or vim.bo[buf].buftype ~= "" or vim.uv.fs_stat(name) == nil then
+		return
+	end
+	readBranch(vim.fs.dirname(name), function(branch)
+		if vim.api.nvim_buf_is_valid(buf) then
+			vim.b[buf].git_branch = branch
+		end
+	end)
+end
+local git_ns = vim.api.nvim_create_namespace("cfg.git")
+
+-- `git diff -U0` compares HEAD against the file on disk, so signs are only
+-- ever stale between an edit and the next write. `:help @@` hunk header:
+--   @@ -old_start,old_count +new_start,new_count @@
+local function updateGitSigns(buf)
+	local name = vim.api.nvim_buf_get_name(buf)
+	if name == "" or vim.bo[buf].buftype ~= "" then
+		return
+	end
+
+	local cmd = { "git", "-C", vim.fs.dirname(name), "--no-pager", "diff", "--no-color", "--no-ext-diff", "-U0", "--", name }
+	vim.system(cmd, { text = true }, function(res)
+		local signs = {}
+		local counts = { added = 0, changed = 0, removed = 0 }
+		for _, line in ipairs(vim.split(res.stdout or "", "\n", { trimempty = true })) do
+			local old_count, new_start, new_count = line:match("^@@ %-%d+,?(%d*) %+(%d+),?(%d*) @@")
+			if new_start then
+				old_count = tonumber(old_count) or 1
+				new_start = tonumber(new_start)
+				new_count = tonumber(new_count) or 1
+
+				if new_count == 0 then
+					counts.removed = counts.removed + old_count
+					table.insert(signs, { math.max(new_start, 1), "_", "Removed" })
+				else
+					local added = old_count == 0
+					if added then
+						counts.added = counts.added + new_count
+					else
+						counts.changed = counts.changed + new_count
+					end
+					for lnum = new_start, new_start + new_count - 1 do
+						table.insert(signs, { lnum, added and "+" or "~", added and "Added" or "Changed" })
+					end
+				end
+			end
+		end
+
+		vim.schedule(function()
+			if not vim.api.nvim_buf_is_valid(buf) then
+				return
+			end
+			vim.api.nvim_buf_clear_namespace(buf, git_ns, 0, -1)
+			vim.b[buf].git_diff = res.code == 0 and counts or nil
+			vim.cmd.redrawstatus()
+			if res.code ~= 0 then
+				return
+			end
+			local last = vim.api.nvim_buf_line_count(buf)
+			for _, sign in ipairs(signs) do
+				if sign[1] <= last then
+					vim.api.nvim_buf_set_extmark(buf, git_ns, sign[1] - 1, 0, {
+						sign_text = sign[2],
+						sign_hl_group = sign[3],
+					})
+				end
+			end
+		end)
+	end)
+end
+
 vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "FocusGained" }, {
-	group = augroup("branch"),
+	group = augroup("git"),
 	callback = function(ev)
 		updateBranch(ev.buf)
+		updateGitSigns(ev.buf)
 	end,
 })
 
@@ -329,6 +413,355 @@ vim.api.nvim_create_autocmd("LspAttach", {
 				vim.lsp.inlay_hint.enable(not enabled, { bufnr = ev.buf })
 			end, { buffer = ev.buf, desc = "toggle inlay hints" })
 		end
+	end,
+})
+
+-- ============================================================
+-- FILE PICKER & EXPLORER
+-- ============================================================
+-- Four interchangeable profiles behind one switch, all bound to the same keys.
+-- Choose with `NVIM_UI=fzf ./run.sh`, `:UiProfile mini`, or the default below.
+-- Only the active profile downloads plugins, so "builtin" stays dependency free.
+--
+--   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
+--   mini       mini.pick + mini.files                    2 plugins, pure lua
+--   fzf        fzf-lua + oil.nvim                        2 plugins + fzf binary
+--   telescope  telescope + neo-tree                      6 plugins + make
+
+local ui_profile = vim.env.NVIM_UI or "builtin"
+
+local function gh(repo)
+	return "https://github.com/" .. repo
+end
+
+local function editFile(path)
+	vim.cmd.edit(vim.fn.fnameescape(path))
+end
+
+local function listFiles()
+	local cmd
+	if vim.fn.executable("fd") == 1 then
+		cmd = { "fd", "--type", "f", "--hidden", "--exclude", ".git" }
+	elseif vim.fn.executable("rg") == 1 then
+		cmd = { "rg", "--files", "--hidden", "--glob", "!.git" }
+	else
+		cmd = { "find", ".", "-type", "f", "-not", "-path", "*/.git/*" }
+	end
+	local res = vim.system(cmd, { text = true }):wait()
+	return vim.split(vim.trim(res.stdout or ""), "\n", { trimempty = true })
+end
+
+local function listOldfiles()
+	local cwd = vim.uv.cwd() .. "/"
+	local out = {}
+	for _, path in ipairs(vim.v.oldfiles) do
+		if vim.startswith(path, cwd) and vim.uv.fs_stat(path) then
+			table.insert(out, path:sub(#cwd + 1))
+		end
+	end
+	return out
+end
+
+local function listBuffers()
+	local out = {}
+	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+		local name = vim.api.nvim_buf_get_name(buf)
+		if vim.bo[buf].buflisted and name ~= "" then
+			table.insert(out, vim.fn.fnamemodify(name, ":."))
+		end
+	end
+	return out
+end
+
+-- A picker in ~50 lines: read keys with getcharstr(), filter with matchfuzzy().
+local function pick(title, items, on_choice)
+	if #items == 0 then
+		vim.notify("nothing to pick", vim.log.levels.WARN)
+		return
+	end
+
+	local height = 15
+	local width = math.min(90, math.floor(vim.o.columns * 0.8))
+	local conf = {
+		relative = "editor",
+		width = width,
+		height = height,
+		row = math.floor((vim.o.lines - height) / 2),
+		col = math.floor((vim.o.columns - width) / 2),
+		style = "minimal",
+		border = "rounded",
+		title = title,
+	}
+
+	local buf = vim.api.nvim_create_buf(false, true)
+	local win = vim.api.nvim_open_win(buf, true, conf)
+	vim.bo[buf].bufhidden = "wipe"
+	vim.wo[win].cursorline = true
+
+	local query, matches, index = "", items, 1
+
+	local function render()
+		matches = query == "" and items or vim.fn.matchfuzzy(items, query)
+		index = math.max(1, math.min(index, #matches))
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, #matches > 0 and matches or { "" })
+		conf.title = ("%s  %s|"):format(title, query)
+		vim.api.nvim_win_set_config(win, conf)
+		pcall(vim.api.nvim_win_set_cursor, win, { index, 0 })
+		vim.cmd.redraw()
+	end
+
+	local choice
+
+	-- A bracketed paste never reaches getcharstr(): Nvim routes it to vim.paste(),
+	-- which would write the text into the list buffer. Send it to the query instead.
+	local saved_paste = vim.paste
+	vim.paste = function(lines)
+		query = query .. table.concat(lines)
+		index = 1
+		render()
+		return true
+	end
+
+	render()
+	local ok_loop, err = pcall(function()
+		while true do
+			local ok, key = pcall(vim.fn.getcharstr)
+			if not ok or key == vim.keycode("<Esc>") or key == vim.keycode("<C-c>") then
+				break
+			elseif key == vim.keycode("<CR>") or key == vim.keycode("<NL>") then -- terminals send either
+				choice = matches[index]
+				break
+			elseif key == vim.keycode("<C-n>") or key == vim.keycode("<Down>") then
+				index = index + 1
+			elseif key == vim.keycode("<C-p>") or key == vim.keycode("<Up>") then
+				index = index - 1
+			elseif key == vim.keycode("<BS>") or key == vim.keycode("<C-h>") then
+				query, index = query:sub(1, -2), 1
+			elseif #key == 1 and key:byte() >= 32 then
+				query, index = query .. key, 1
+			end
+			render()
+		end
+	end)
+	vim.paste = saved_paste
+	pcall(vim.api.nvim_win_close, win, true)
+	if not ok_loop then
+		error(err)
+	end
+	if choice then
+		on_choice(choice)
+	end
+end
+
+-- telescope-fzf-native ships C that has to be compiled after install.
+vim.api.nvim_create_autocmd("PackChanged", {
+	group = augroup("pack"),
+	callback = function(ev)
+		local kind = ev.data.kind
+		if ev.data.spec.name == "telescope-fzf-native.nvim" and (kind == "install" or kind == "update") then
+			if vim.fn.executable("make") == 1 then
+				vim.system({ "make" }, { cwd = ev.data.path }):wait()
+			end
+		end
+	end,
+})
+
+local profiles = {}
+
+profiles.builtin = function()
+	return {
+		files = function()
+			pick("Files", listFiles(), editFile)
+		end,
+		buffers = function()
+			pick("Buffers", listBuffers(), function(name)
+				vim.cmd.buffer(vim.fn.fnameescape(name))
+			end)
+		end,
+		oldfiles = function()
+			pick("Old files", listOldfiles(), editFile)
+		end,
+		help = function()
+			pick("Help", vim.fn.getcompletion("", "help"), vim.cmd.help)
+		end,
+		grep = ":silent grep! ",
+		explorer = "<cmd>Lexplore<CR>",
+		reveal = "<cmd>Lexplore %:p:h<CR>",
+	}
+end
+
+profiles.mini = function()
+	vim.pack.add({ gh("nvim-mini/mini.pick"), gh("nvim-mini/mini.files") })
+
+	local picker = require("mini.pick")
+	local files = require("mini.files")
+	picker.setup()
+	files.setup({ windows = { preview = true } })
+	vim.ui.select = picker.ui_select
+
+	return {
+		files = picker.builtin.files,
+		buffers = picker.builtin.buffers,
+		grep = picker.builtin.grep_live,
+		help = picker.builtin.help,
+		oldfiles = function()
+			picker.start({ source = { items = listOldfiles(), name = "Old files" } })
+		end,
+		explorer = function()
+			if not files.close() then
+				files.open()
+			end
+		end,
+		reveal = function()
+			files.open(vim.api.nvim_buf_get_name(0))
+		end,
+	}
+end
+
+profiles.fzf = function()
+	vim.pack.add({ gh("ibhagwan/fzf-lua"), gh("stevearc/oil.nvim") })
+
+	local fzf = require("fzf-lua")
+	fzf.setup({ "default" })
+	fzf.register_ui_select()
+	require("oil").setup({ view_options = { show_hidden = true } })
+
+	return {
+		files = fzf.files,
+		buffers = fzf.buffers,
+		grep = fzf.live_grep,
+		help = fzf.helptags,
+		oldfiles = fzf.oldfiles,
+		explorer = "<cmd>Oil<CR>",
+		reveal = function()
+			require("oil").open_float(vim.fn.expand("%:p:h"))
+		end,
+	}
+end
+
+profiles.telescope = function()
+	vim.pack.add({
+		gh("nvim-lua/plenary.nvim"),
+		gh("MunifTanjim/nui.nvim"),
+		gh("nvim-telescope/telescope.nvim"),
+		gh("nvim-telescope/telescope-ui-select.nvim"),
+		gh("nvim-telescope/telescope-fzf-native.nvim"),
+		gh("nvim-neo-tree/neo-tree.nvim"),
+	})
+
+	local telescope = require("telescope")
+	telescope.setup({
+		extensions = { ["ui-select"] = { require("telescope.themes").get_dropdown() } },
+	})
+	pcall(telescope.load_extension, "fzf")
+	pcall(telescope.load_extension, "ui-select")
+	require("neo-tree").setup({
+		filesystem = { window = { mappings = { ["\\"] = "close_window" } } },
+	})
+
+	local builtin = require("telescope.builtin")
+	return {
+		files = builtin.find_files,
+		buffers = builtin.buffers,
+		grep = builtin.live_grep,
+		help = builtin.help_tags,
+		oldfiles = builtin.oldfiles,
+		explorer = "<cmd>Neotree toggle<CR>",
+		reveal = "<cmd>Neotree reveal<CR>",
+	}
+end
+
+local function setupUi(name)
+	local build = profiles[name]
+	if not build then
+		vim.notify("unknown UI profile: " .. name, vim.log.levels.ERROR)
+		return
+	end
+
+	local ok, actions = pcall(build)
+	if not ok then
+		vim.notify(("UI profile %s failed: %s"):format(name, actions), vim.log.levels.ERROR)
+		return
+	end
+
+	ui_profile = name
+	map("n", "<leader>f", actions.files, { desc = "find files" })
+	map("n", "<leader>b", actions.buffers, { desc = "buffers" })
+	map("n", "<leader>g", actions.grep, { desc = "grep" })
+	map("n", "<leader>o", actions.oldfiles, { desc = "old files" })
+	map("n", "<leader>h", actions.help, { desc = "help tags" })
+	map("n", "<leader>e", actions.explorer, { desc = "explorer" })
+	map("n", "\\", actions.reveal, { desc = "reveal current file" })
+end
+
+vim.api.nvim_create_user_command("UiProfile", function(o)
+	if o.args == "" then
+		vim.notify("UI profile: " .. ui_profile)
+		return
+	end
+	setupUi(o.args)
+end, {
+	nargs = "?",
+	desc = "show or switch the picker/explorer profile",
+	complete = function()
+		return vim.tbl_keys(profiles)
+	end,
+})
+
+setupUi(ui_profile)
+
+-- ============================================================
+-- NETRW
+-- ============================================================
+-- `r` toggles this at runtime; pin it so every session starts the same way.
+vim.g.netrw_sort_direction = "normal"
+
+local function previewWindow()
+	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if vim.wo[win].previewwindow then
+			return win
+		end
+	end
+end
+
+vim.api.nvim_create_autocmd("FileType", {
+	group = augroup("netrw"),
+	pattern = "netrw",
+	callback = function(ev)
+		local opts = { buffer = ev.buf, silent = true }
+
+		-- In tree view <CR> only expands a directory in place, so split the two:
+		-- <CR> descends (resets the tree top), <Tab> keeps the expand/collapse.
+		vim.keymap.set("n", "<CR>", function()
+			local line = vim.api.nvim_get_current_line()
+			if line:match("%.%./%s*$") then
+				return "-"
+			end
+			return line:match("/%s*$") and "gn" or "<Plug>NetrwLocalBrowseCheck"
+		end, vim.tbl_extend("force", opts, { expr = true, remap = true, desc = "descend or open" }))
+
+		vim.keymap.set("n", "<Tab>", "<Plug>NetrwLocalBrowseCheck", vim.tbl_extend("force", opts, {
+			remap = true,
+			desc = "expand or collapse",
+		}))
+
+		-- netrw only opens the preview; make the same key close it again.
+		vim.keymap.set("n", "p", function()
+			local win = previewWindow()
+			if win then
+				vim.api.nvim_win_close(win, false)
+				return
+			end
+			local word = vim.fn["netrw#Call"]("NetrwGetWord")
+			vim.fn["netrw#Call"]("NetrwPreview", vim.fn["netrw#Call"]("NetrwBrowseChgDir", 1, word, 1, 1))
+		end, vim.tbl_extend("force", opts, { desc = "toggle preview" }))
+
+		-- netrw claims <C-l> for refresh, which shadows the global window motion.
+		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "focus right window" }))
+		vim.keymap.set("n", "<C-r>", "<Plug>NetrwRefresh", vim.tbl_extend("force", opts, {
+			remap = true,
+			desc = "refresh listing",
+		}))
 	end,
 })
 
