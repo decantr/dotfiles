@@ -631,7 +631,30 @@ profiles.mini = function()
 
 	local picker = require("mini.pick")
 	local files = require("mini.files")
-	picker.setup()
+	picker.setup({
+		mappings = {
+			mark = "<Tab>",
+			mark_all = "<C-a>",
+			-- <Tab> is mini's own toggle_preview; move it aside or the two collide.
+			toggle_preview = "<C-y>",
+			-- Replaces choose_marked's <M-CR>: macOS terminals eat Alt chords.
+			to_quickfix = {
+				char = "<C-q>",
+				func = function()
+					local matches = picker.get_picker_matches() or {}
+					local items = matches.marked
+					if not items or #items == 0 then
+						items = matches.current and { matches.current } or {}
+					end
+					if #items == 0 then
+						return
+					end
+					picker.default_choose_marked(items)
+					return true
+				end,
+			},
+		},
+	})
 	files.setup({ windows = { preview = true } })
 	vim.ui.select = picker.ui_select
 
@@ -658,7 +681,21 @@ profiles.fzf = function()
 	vim.pack.add({ gh("ibhagwan/fzf-lua"), gh("stevearc/oil.nvim") })
 
 	local fzf = require("fzf-lua")
-	fzf.setup({ "default" })
+
+	-- setup() replaces these tables rather than merging, so extend the defaults
+	-- by hand. fzf binds <Tab>/<S-Tab> itself whenever --multi is on.
+	local fzf_defaults = require("fzf-lua.defaults").defaults
+	fzf.setup({
+		"default",
+		keymap = {
+			fzf = vim.tbl_extend("force", fzf_defaults.keymap.fzf, { ["ctrl-a"] = "select-all" }),
+		},
+		actions = {
+			files = vim.tbl_extend("force", fzf_defaults.actions.files, {
+				["ctrl-q"] = require("fzf-lua.actions").file_sel_to_qf,
+			}),
+		},
+	})
 	fzf.register_ui_select()
 	require("oil").setup({ view_options = { show_hidden = true } })
 
@@ -686,7 +723,21 @@ profiles.telescope = function()
 	})
 
 	local telescope = require("telescope")
+	local t_actions = require("telescope.actions")
+	local action_state = require("telescope.actions.state")
+
+	-- Marked entries, or the one under the cursor when nothing is marked.
+	local function sendToQuickfix(bufnr)
+		if vim.tbl_isempty(action_state.get_current_picker(bufnr):get_multi_selection()) then
+			t_actions.toggle_selection(bufnr)
+		end
+		t_actions.send_selected_to_qflist(bufnr)
+		t_actions.open_qflist(bufnr)
+	end
+
+	local shared = { ["<C-q>"] = sendToQuickfix, ["<C-a>"] = t_actions.select_all }
 	telescope.setup({
+		defaults = { mappings = { i = shared, n = shared } },
 		extensions = { ["ui-select"] = { require("telescope.themes").get_dropdown() } },
 	})
 	pcall(telescope.load_extension, "fzf")
