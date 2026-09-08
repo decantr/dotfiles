@@ -721,6 +721,7 @@ local function setupUi(name)
 	end
 
 	ui_profile = name
+	map("n", "<leader><leader>", actions.files, { desc = "find files" })
 	map("n", "<leader>f", actions.files, { desc = "find files" })
 	map("n", "<leader>b", actions.buffers, { desc = "buffers" })
 	map("n", "<leader>g", actions.grep, { desc = "grep" })
