@@ -535,18 +535,36 @@ local function pick(title, items, on_choice)
 	vim.wo[win].cursorline = true
 
 	local query, matches, index = "", items, 1
+	local marks = {}
+
+	local function markedItems()
+		local out = {}
+		for _, item in ipairs(items) do
+			if marks[item] then
+				table.insert(out, item)
+			end
+		end
+		return out
+	end
 
 	local function render()
 		matches = query == "" and items or vim.fn.matchfuzzy(items, query)
 		index = math.max(1, math.min(index, #matches))
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, #matches > 0 and matches or { "" })
-		conf.title = ("%s  %s|"):format(title, query)
+
+		local lines = {}
+		for _, item in ipairs(matches) do
+			table.insert(lines, (marks[item] and "> " or "  ") .. item)
+		end
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
+
+		local marked = #markedItems()
+		conf.title = ("%s  %s|%s"):format(title, query, marked > 0 and ("  [%d marked]"):format(marked) or "")
 		vim.api.nvim_win_set_config(win, conf)
 		pcall(vim.api.nvim_win_set_cursor, win, { index, 0 })
 		vim.cmd.redraw()
 	end
 
-	local choice
+	local choice, quickfix
 
 	-- A bracketed paste never reaches getcharstr(): Nvim routes it to vim.paste(),
 	-- which would write the text into the list buffer. Send it to the query instead.
@@ -571,6 +589,26 @@ local function pick(title, items, on_choice)
 				index = index + 1
 			elseif key == vim.keycode("<C-p>") or key == vim.keycode("<Up>") then
 				index = index - 1
+			elseif key == vim.keycode("<Tab>") then
+				local item = matches[index]
+				if item then
+					marks[item] = not marks[item] or nil
+					index = index + 1
+				end
+			elseif key == vim.keycode("<C-a>") then
+				local all_marked = #matches > 0
+				for _, item in ipairs(matches) do
+					all_marked = all_marked and marks[item] ~= nil
+				end
+				for _, item in ipairs(matches) do
+					marks[item] = not all_marked or nil
+				end
+			elseif key == vim.keycode("<C-q>") then
+				quickfix = markedItems()
+				if #quickfix == 0 and matches[index] then
+					quickfix = { matches[index] }
+				end
+				break
 			elseif key == vim.keycode("<BS>") or key == vim.keycode("<C-h>") then
 				query, index = query:sub(1, -2), 1
 			elseif #key == 1 and key:byte() >= 32 then
@@ -584,6 +622,25 @@ local function pick(title, items, on_choice)
 	if not ok_loop then
 		error(err)
 	end
+
+	if quickfix then
+		-- Only path-like items belong in a quickfix list; help tags and keymaps do not.
+		local entries = {}
+		for _, item in ipairs(quickfix) do
+			local path = vim.fn.fnamemodify(item, ":p")
+			if vim.uv.fs_stat(path) then
+				table.insert(entries, { filename = path, lnum = 1, col = 1 })
+			end
+		end
+		if #entries == 0 then
+			vim.notify("nothing to send to the quickfix list", vim.log.levels.WARN)
+			return
+		end
+		vim.fn.setqflist({}, " ", { title = title, items = entries })
+		vim.cmd.copen()
+		return
+	end
+
 	if choice then
 		on_choice(choice)
 	end
