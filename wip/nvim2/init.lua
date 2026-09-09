@@ -521,6 +521,21 @@ local function listGitFiles(include_untracked)
 	return out
 end
 
+-- The explorer should start where the file you are looking at lives, so every
+-- profile asks for this first and falls back to the cwd for scratch buffers.
+local function currentFile()
+	local name = vim.api.nvim_buf_get_name(0)
+	if name == "" or vim.bo.buftype ~= "" or not vim.uv.fs_stat(name) then
+		return nil
+	end
+	return name
+end
+
+local function currentDir()
+	local name = currentFile()
+	return name and vim.fs.dirname(name) or vim.uv.cwd()
+end
+
 local function gitTitle(include_untracked)
 	return include_untracked and "Git modified + untracked" or "Git modified"
 end
@@ -740,7 +755,16 @@ profiles.builtin = function()
 			pick("Help", vim.fn.getcompletion("", "help"), vim.cmd.help)
 		end,
 		grep = ":silent grep! ",
-		explorer = "<cmd>Lexplore<CR>",
+		explorer = function()
+			-- :Lexplore with an argument opens rather than toggles, so close by hand.
+			for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+				if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "netrw" then
+					vim.cmd("Lexplore")
+					return
+				end
+			end
+			vim.cmd("Lexplore " .. vim.fn.fnameescape(currentDir()))
+		end,
 		reveal = "<cmd>Lexplore %:p:h<CR>",
 	}
 end
@@ -809,7 +833,8 @@ profiles.mini = function()
 		end,
 		explorer = function()
 			if not files.close() then
-				files.open()
+				-- Given a file, mini.files opens its directory with the cursor on it.
+				files.open(currentFile() or vim.uv.cwd())
 			end
 		end,
 		reveal = function()
@@ -936,7 +961,9 @@ profiles.telescope = function()
 				})
 				:find()
 		end,
-		explorer = "<cmd>Neotree toggle<CR>",
+		explorer = function()
+			vim.cmd(currentFile() and "Neotree toggle reveal" or "Neotree toggle")
+		end,
 		reveal = "<cmd>Neotree reveal<CR>",
 	}
 end
