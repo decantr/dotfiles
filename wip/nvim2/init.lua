@@ -498,6 +498,31 @@ local function listOldfiles()
 	return out
 end
 
+local function listGitFiles()
+	local root = vim.system({ "git", "rev-parse", "--show-toplevel" }, { text = true }):wait()
+	if root.code ~= 0 then
+		vim.notify("not in a git repository", vim.log.levels.WARN)
+		return {}
+	end
+	root = vim.trim(root.stdout)
+
+	local res = vim.system({ "git", "-C", root, "status", "--porcelain" }, { text = true }):wait()
+	local out = {}
+	for _, line in ipairs(vim.split(res.stdout or "", "\n", { trimempty = true })) do
+		-- Porcelain is "XY path", always relative to the repo root, and a rename
+		-- reads "old -> new". Quotes appear when the name has unusual characters.
+		local status, path = line:sub(1, 2), line:sub(4)
+		if status:match("R") then
+			path = path:match("%-> (.*)$") or path
+		end
+		path = vim.fs.joinpath(root, (path:gsub('^"(.*)"$', "%1")))
+		if vim.uv.fs_stat(path) then
+			table.insert(out, vim.fn.fnamemodify(path, ":."))
+		end
+	end
+	return out
+end
+
 local function listBuffers()
 	local out = {}
 	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -535,7 +560,16 @@ local function pick(title, items, on_choice)
 	vim.wo[win].cursorline = true
 
 	local query, matches, index = "", items, 1
-	local marks = {}
+	local marks, caret = {}, 0
+
+	-- Query editing counts characters, not bytes, so multibyte input survives.
+	local function beforeCaret()
+		return vim.fn.strcharpart(query, 0, caret)
+	end
+
+	local function afterCaret()
+		return vim.fn.strcharpart(query, caret)
+	end
 
 	local function markedItems()
 		local out = {}
@@ -558,7 +592,8 @@ local function pick(title, items, on_choice)
 		vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
 
 		local marked = #markedItems()
-		conf.title = ("%s  %s|%s"):format(title, query, marked > 0 and ("  [%d marked]"):format(marked) or "")
+		local prompt = beforeCaret() .. "|" .. afterCaret()
+		conf.title = ("%s  %s%s"):format(title, prompt, marked > 0 and ("  [%d marked]"):format(marked) or "")
 		vim.api.nvim_win_set_config(win, conf)
 		pcall(vim.api.nvim_win_set_cursor, win, { index, 0 })
 		vim.cmd.redraw()
@@ -570,8 +605,9 @@ local function pick(title, items, on_choice)
 	-- which would write the text into the list buffer. Send it to the query instead.
 	local saved_paste = vim.paste
 	vim.paste = function(lines)
-		query = query .. table.concat(lines)
-		index = 1
+		local text = table.concat(lines)
+		query = beforeCaret() .. text .. afterCaret()
+		caret, index = caret + vim.fn.strchars(text), 1
 		render()
 		return true
 	end
@@ -595,7 +631,7 @@ local function pick(title, items, on_choice)
 					marks[item] = not marks[item] or nil
 					index = index + 1
 				end
-			elseif key == vim.keycode("<C-a>") then
+			elseif key == vim.keycode("<C-x>") then
 				local all_marked = #matches > 0
 				for _, item in ipairs(matches) do
 					all_marked = all_marked and marks[item] ~= nil
@@ -609,10 +645,26 @@ local function pick(title, items, on_choice)
 					quickfix = { matches[index] }
 				end
 				break
+			elseif key == vim.keycode("<Left>") or key == vim.keycode("<C-b>") then
+				caret = math.max(0, caret - 1)
+			elseif key == vim.keycode("<Right>") or key == vim.keycode("<C-f>") then
+				caret = math.min(vim.fn.strchars(query), caret + 1)
+			elseif key == vim.keycode("<C-a>") or key == vim.keycode("<Home>") then
+				caret = 0
+			elseif key == vim.keycode("<C-e>") or key == vim.keycode("<End>") then
+				caret = vim.fn.strchars(query)
+			elseif key == vim.keycode("<C-u>") then
+				query, caret, index = afterCaret(), 0, 1
+			elseif key == vim.keycode("<Del>") then
+				query, index = beforeCaret() .. vim.fn.strcharpart(query, caret + 1), 1
 			elseif key == vim.keycode("<BS>") or key == vim.keycode("<C-h>") then
-				query, index = query:sub(1, -2), 1
+				if caret > 0 then
+					query = vim.fn.strcharpart(query, 0, caret - 1) .. afterCaret()
+					caret, index = caret - 1, 1
+				end
 			elseif #key == 1 and key:byte() >= 32 then
-				query, index = query .. key, 1
+				query = beforeCaret() .. key .. afterCaret()
+				caret, index = caret + 1, 1
 			end
 			render()
 		end
@@ -674,6 +726,9 @@ profiles.builtin = function()
 		oldfiles = function()
 			pick("Old files", listOldfiles(), editFile)
 		end,
+		git = function()
+			pick("Git modified", listGitFiles(), editFile)
+		end,
 		help = function()
 			pick("Help", vim.fn.getcompletion("", "help"), vim.cmd.help)
 		end,
@@ -691,9 +746,28 @@ profiles.mini = function()
 	picker.setup({
 		mappings = {
 			mark = "<Tab>",
-			mark_all = "<C-a>",
+			mark_all = "<C-x>",
 			-- <Tab> is mini's own toggle_preview; move it aside or the two collide.
 			toggle_preview = "<C-y>",
+			-- mini moves the caret one step at a time, so jump by feeding N steps.
+			caret_start = {
+				char = "<C-a>",
+				func = function()
+					local steps = picker.get_picker_state().caret - 1
+					if steps > 0 then
+						vim.api.nvim_input(string.rep("<Left>", steps))
+					end
+				end,
+			},
+			caret_end = {
+				char = "<C-e>",
+				func = function()
+					local steps = #picker.get_picker_query() - picker.get_picker_state().caret + 1
+					if steps > 0 then
+						vim.api.nvim_input(string.rep("<Right>", steps))
+					end
+				end,
+			},
 			-- Replaces choose_marked's <M-CR>: macOS terminals eat Alt chords.
 			to_quickfix = {
 				char = "<C-q>",
@@ -723,6 +797,9 @@ profiles.mini = function()
 		oldfiles = function()
 			picker.start({ source = { items = listOldfiles(), name = "Old files" } })
 		end,
+		git = function()
+			picker.start({ source = { items = listGitFiles(), name = "Git modified" } })
+		end,
 		explorer = function()
 			if not files.close() then
 				files.open()
@@ -744,8 +821,9 @@ profiles.fzf = function()
 	local fzf_defaults = require("fzf-lua.defaults").defaults
 	fzf.setup({
 		"default",
+		-- fzf's own ctrl-a/ctrl-e are beginning/end-of-line; leave them alone.
 		keymap = {
-			fzf = vim.tbl_extend("force", fzf_defaults.keymap.fzf, { ["ctrl-a"] = "select-all" }),
+			fzf = vim.tbl_extend("force", fzf_defaults.keymap.fzf, { ["ctrl-x"] = "select-all" }),
 		},
 		actions = {
 			files = vim.tbl_extend("force", fzf_defaults.actions.files, {
@@ -762,6 +840,17 @@ profiles.fzf = function()
 		grep = fzf.live_grep,
 		help = fzf.helptags,
 		oldfiles = fzf.oldfiles,
+		-- fzf's own git_status binds ctrl-x to `git reset`, which would collide
+		-- with mark-all, so drive a plain list through the file actions instead.
+		git = function()
+			fzf.fzf_exec(listGitFiles(), {
+				prompt = "Git modified> ",
+				actions = fzf.config.globals.actions.files,
+				previewer = "builtin",
+				-- fzf_exec is single-select unless asked otherwise.
+				fzf_opts = { ["--multi"] = true },
+			})
+		end,
 		explorer = "<cmd>Oil<CR>",
 		reveal = function()
 			require("oil").open_float(vim.fn.expand("%:p:h"))
@@ -792,7 +881,21 @@ profiles.telescope = function()
 		t_actions.open_qflist(bufnr)
 	end
 
-	local shared = { ["<C-q>"] = sendToQuickfix, ["<C-a>"] = t_actions.select_all }
+	-- Telescope's prompt is a real buffer, so Home/End do the caret work.
+	local function feedKey(key)
+		return function()
+			vim.api.nvim_feedkeys(vim.keycode(key), "n", false)
+		end
+	end
+
+	local shared = {
+		["<C-q>"] = sendToQuickfix,
+		["<C-x>"] = t_actions.select_all,
+		-- <C-x> was the horizontal split; move it to match mini and fzf.
+		["<C-s>"] = t_actions.select_horizontal,
+		["<C-a>"] = feedKey("<Home>"),
+		["<C-e>"] = feedKey("<End>"),
+	}
 	telescope.setup({
 		defaults = { mappings = { i = shared, n = shared } },
 		extensions = { ["ui-select"] = { require("telescope.themes").get_dropdown() } },
@@ -804,12 +907,28 @@ profiles.telescope = function()
 	})
 
 	local builtin = require("telescope.builtin")
+	local telescope_conf = require("telescope.config").values
 	return {
 		files = builtin.find_files,
 		buffers = builtin.buffers,
 		grep = builtin.live_grep,
 		help = builtin.help_tags,
 		oldfiles = builtin.oldfiles,
+		-- telescope's git_status binds <Tab> to stage/unstage, which would collide
+		-- with marking, so build a plain picker over the same list.
+		git = function()
+			require("telescope.pickers")
+				.new({}, {
+					prompt_title = "Git modified",
+					finder = require("telescope.finders").new_table({
+						results = listGitFiles(),
+						entry_maker = require("telescope.make_entry").gen_from_file({}),
+					}),
+					sorter = telescope_conf.generic_sorter({}),
+					previewer = telescope_conf.file_previewer({}),
+				})
+				:find()
+		end,
 		explorer = "<cmd>Neotree toggle<CR>",
 		reveal = "<cmd>Neotree reveal<CR>",
 	}
@@ -834,6 +953,7 @@ local function setupUi(name)
 	map("n", "<leader>b", actions.buffers, { desc = "buffers" })
 	map("n", "<leader>g", actions.grep, { desc = "grep" })
 	map("n", "<leader>o", actions.oldfiles, { desc = "old files" })
+	map("n", "<leader>m", actions.git, { desc = "git modified files" })
 	map("n", "<leader>h", actions.help, { desc = "help tags" })
 	map("n", "<leader>e", actions.explorer, { desc = "explorer" })
 	map("n", "\\", actions.reveal, { desc = "reveal current file" })
