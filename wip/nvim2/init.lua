@@ -133,28 +133,28 @@ vim.o.statusline = table.concat({
 
 local map = vim.keymap.set
 
-map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "clear search highlight" })
+map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "search: clear highlight" })
 
-map("n", "<C-h>", "<C-w><C-h>", { desc = "focus left window" })
-map("n", "<C-j>", "<C-w><C-j>", { desc = "focus lower window" })
-map("n", "<C-k>", "<C-w><C-k>", { desc = "focus upper window" })
-map("n", "<C-l>", "<C-w><C-l>", { desc = "focus right window" })
+map("n", "<C-h>", "<C-w><C-h>", { desc = "window: focus left" })
+map("n", "<C-j>", "<C-w><C-j>", { desc = "window: focus lower" })
+map("n", "<C-k>", "<C-w><C-k>", { desc = "window: focus upper" })
+map("n", "<C-l>", "<C-w><C-l>", { desc = "window: focus right" })
 
 -- Picker and explorer keymaps live in the FILE PICKER & EXPLORER section below.
 
-map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "leave terminal mode" })
+map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "terminal: leave insert mode" })
 
-map("n", "<leader>s", ":%s/\\<<C-r><C-w>\\>//g<Left><Left>", { desc = "substitute word under cursor" })
-map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "diagnostics to loclist" })
-map("n", "<leader>w", "<cmd>write<CR>", { desc = "write buffer" })
+map("n", "<leader>s", ":%s/\\<<C-r><C-w>\\>//g<Left><Left>", { desc = "search: substitute word under cursor" })
+map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "diagnostics: send to loclist" })
+map("n", "<leader>w", "<cmd>write<CR>", { desc = "file: write buffer" })
 
 map({ "n", "v" }, "<leader>=", function()
 	vim.lsp.buf.format({ async = true })
-end, { desc = "format buffer" })
+end, { desc = "lsp: format buffer" })
 
 map("i", "<C-Space>", function()
 	vim.lsp.completion.get()
-end, { desc = "trigger completion" })
+end, { desc = "lsp: trigger completion" })
 
 -- ============================================================
 -- AUTOCOMMANDS
@@ -436,7 +436,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			map("n", "<leader>th", function()
 				local enabled = vim.lsp.inlay_hint.is_enabled({ bufnr = ev.buf })
 				vim.lsp.inlay_hint.enable(not enabled, { bufnr = ev.buf })
-			end, { buffer = ev.buf, desc = "toggle inlay hints" })
+			end, { buffer = ev.buf, desc = "lsp: toggle inlay hints" })
 		end
 	end,
 })
@@ -755,17 +755,10 @@ profiles.builtin = function()
 			pick("Help", vim.fn.getcompletion("", "help"), vim.cmd.help)
 		end,
 		grep = ":silent grep! ",
-		explorer = function()
-			-- :Lexplore with an argument opens rather than toggles, so close by hand.
-			for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-				if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "netrw" then
-					vim.cmd("Lexplore")
-					return
-				end
-			end
+		explorer = "<cmd>Lexplore<CR>",
+		reveal = function()
 			vim.cmd("Lexplore " .. vim.fn.fnameescape(currentDir()))
 		end,
-		reveal = "<cmd>Lexplore %:p:h<CR>",
 	}
 end
 
@@ -833,12 +826,12 @@ profiles.mini = function()
 		end,
 		explorer = function()
 			if not files.close() then
-				-- Given a file, mini.files opens its directory with the cursor on it.
-				files.open(currentFile() or vim.uv.cwd())
+				files.open(vim.uv.cwd())
 			end
 		end,
 		reveal = function()
-			files.open(vim.api.nvim_buf_get_name(0))
+			-- Given a file, mini.files opens its directory with the cursor on it.
+			files.open(currentFile() or vim.uv.cwd())
 		end,
 	}
 end
@@ -883,9 +876,12 @@ profiles.fzf = function()
 				fzf_opts = { ["--multi"] = true },
 			})
 		end,
-		explorer = "<cmd>Oil<CR>",
+		explorer = function()
+			-- oil defaults to the current file's directory; the others start at cwd.
+			require("oil").open(vim.uv.cwd())
+		end,
 		reveal = function()
-			require("oil").open_float(vim.fn.expand("%:p:h"))
+			require("oil").open_float(currentDir())
 		end,
 	}
 end
@@ -961,10 +957,10 @@ profiles.telescope = function()
 				})
 				:find()
 		end,
-		explorer = function()
-			vim.cmd(currentFile() and "Neotree toggle reveal" or "Neotree toggle")
+		explorer = "<cmd>Neotree toggle<CR>",
+		reveal = function()
+			vim.cmd(currentFile() and "Neotree reveal" or "Neotree show")
 		end,
-		reveal = "<cmd>Neotree reveal<CR>",
 	}
 end
 
@@ -982,20 +978,20 @@ local function setupUi(name)
 	end
 
 	ui_profile = name
-	map("n", "<leader><leader>", actions.files, { desc = "find files" })
-	map("n", "<leader>f", actions.files, { desc = "find files" })
-	map("n", "<leader>b", actions.buffers, { desc = "buffers" })
-	map("n", "<leader>g", actions.grep, { desc = "grep" })
-	map("n", "<leader>o", actions.oldfiles, { desc = "old files" })
+	map("n", "<leader><leader>", actions.files, { desc = "find: files" })
+	map("n", "<leader>f", actions.files, { desc = "find: files" })
+	map("n", "<leader>b", actions.buffers, { desc = "find: buffers" })
+	map("n", "<leader>g", actions.grep, { desc = "find: grep" })
+	map("n", "<leader>o", actions.oldfiles, { desc = "find: old files" })
 	map("n", "<leader>m", function()
 		actions.git(false)
-	end, { desc = "git modified files" })
+	end, { desc = "git: modified files" })
 	map("n", "<leader>M", function()
 		actions.git(true)
-	end, { desc = "git modified files, untracked included" })
-	map("n", "<leader>h", actions.help, { desc = "help tags" })
-	map("n", "<leader>e", actions.explorer, { desc = "explorer" })
-	map("n", "\\", actions.reveal, { desc = "reveal current file" })
+	end, { desc = "git: modified files, untracked included" })
+	map("n", "<leader>h", actions.help, { desc = "find: help tags" })
+	map("n", "<leader>e", actions.explorer, { desc = "explorer: open at cwd" })
+	map("n", "\\", actions.reveal, { desc = "explorer: open at current file" })
 end
 
 vim.api.nvim_create_user_command("UiProfile", function(o)
@@ -1042,11 +1038,11 @@ vim.api.nvim_create_autocmd("FileType", {
 				return "-"
 			end
 			return line:match("/%s*$") and "gn" or "<Plug>NetrwLocalBrowseCheck"
-		end, vim.tbl_extend("force", opts, { expr = true, remap = true, desc = "descend or open" }))
+		end, vim.tbl_extend("force", opts, { expr = true, remap = true, desc = "netrw: descend or open" }))
 
 		vim.keymap.set("n", "<Tab>", "<Plug>NetrwLocalBrowseCheck", vim.tbl_extend("force", opts, {
 			remap = true,
-			desc = "expand or collapse",
+			desc = "netrw: expand or collapse",
 		}))
 
 		-- netrw only opens the preview; make the same key close it again.
@@ -1058,13 +1054,13 @@ vim.api.nvim_create_autocmd("FileType", {
 			end
 			local word = vim.fn["netrw#Call"]("NetrwGetWord")
 			vim.fn["netrw#Call"]("NetrwPreview", vim.fn["netrw#Call"]("NetrwBrowseChgDir", 1, word, 1, 1))
-		end, vim.tbl_extend("force", opts, { desc = "toggle preview" }))
+		end, vim.tbl_extend("force", opts, { desc = "netrw: toggle preview" }))
 
 		-- netrw claims <C-l> for refresh, which shadows the global window motion.
-		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "focus right window" }))
+		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "netrw: focus right window" }))
 		vim.keymap.set("n", "<C-r>", "<Plug>NetrwRefresh", vim.tbl_extend("force", opts, {
 			remap = true,
-			desc = "refresh listing",
+			desc = "netrw: refresh listing",
 		}))
 	end,
 })
@@ -1091,8 +1087,9 @@ end)()
 local function keymapEntries()
 	local entries, seen = {}, {}
 	for _, mode in ipairs({ "n", "i", "v", "t" }) do
-		local maps = vim.api.nvim_get_keymap(mode)
-		vim.list_extend(maps, vim.api.nvim_buf_get_keymap(0, mode))
+		-- Buffer-local first: those shadow a global mapping on the same key.
+		local maps = vim.api.nvim_buf_get_keymap(0, mode)
+		vim.list_extend(maps, vim.api.nvim_get_keymap(mode))
 		for _, m in ipairs(maps) do
 			local key = mode .. m.lhs
 			if m.sid == config_sid and m.desc and not seen[key] and not m.lhs:match("^<Plug>") then
@@ -1107,9 +1104,13 @@ local function keymapEntries()
 		end
 	end
 
+	-- Sort by description so the "group: action" prefixes cluster related keys.
 	table.sort(entries, function(a, b)
 		if a.mode ~= b.mode then
 			return a.mode < b.mode
+		end
+		if a.desc ~= b.desc then
+			return a.desc < b.desc
 		end
 		return a.lhs < b.lhs
 	end)
@@ -1133,7 +1134,7 @@ local function showKeymaps()
 	end)
 end
 
-map("n", "<leader>?", showKeymaps, { desc = "keymap cheatsheet" })
+map("n", "<leader>?", showKeymaps, { desc = "help: keymap cheatsheet" })
 
 -- ============================================================
 -- TREESITTER
