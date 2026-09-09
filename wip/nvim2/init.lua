@@ -184,17 +184,6 @@ vim.api.nvim_create_autocmd("FileType", {
 	end,
 })
 
-vim.api.nvim_create_autocmd("FileType", {
-	group = augroup("treesitter"),
-	callback = function(ev)
-		local size = vim.api.nvim_buf_get_offset(ev.buf, vim.api.nvim_buf_line_count(ev.buf))
-		if size > 512 * 1024 then
-			return
-		end
-		pcall(vim.treesitter.start, ev.buf)
-	end,
-})
-
 vim.api.nvim_create_autocmd("QuickFixCmdPost", {
 	group = augroup("quickfix"),
 	pattern = { "grep", "grepadd", "vimgrep", "vimgrepadd" },
@@ -721,6 +710,11 @@ vim.api.nvim_create_autocmd("PackChanged", {
 				vim.system({ "make" }, { cwd = ev.data.path }):wait()
 			end
 		end
+
+		-- Grammars are compiled against the plugin, so rebuild them together.
+		if ev.data.spec.name == "nvim-treesitter" and kind == "update" then
+			pcall(vim.cmd, "TSUpdate")
+		end
 	end,
 })
 
@@ -1115,12 +1109,55 @@ end
 map("n", "<leader>?", showKeymaps, { desc = "keymap cheatsheet" })
 
 -- ============================================================
--- PLUGINS
+-- TREESITTER
 -- ============================================================
--- `vim.pack` is built in: add sources here, then `:lua vim.pack.update()`.
--- Nvim ships parsers for c, lua, markdown, query, vim and vimdoc; more need this:
---
--- vim.pack.add({ { src = "https://github.com/nvim-treesitter/nvim-treesitter", version = "main" } })
--- require("nvim-treesitter").install({ "bash", "go", "json", "python", "rust" })
+-- Nvim ships parsers for c, lua, markdown, query, vim and vimdoc. The rest are
+-- fetched and compiled by nvim-treesitter; `:lua vim.pack.update()` refreshes
+-- the plugin and the PackChanged hook above rebuilds the grammars.
+vim.pack.add({ { src = gh("nvim-treesitter/nvim-treesitter"), version = "main" } })
+
+require("nvim-treesitter").install({
+	"bash",
+	"css",
+	"diff",
+	"dockerfile",
+	"html",
+	"javascript",
+	"jsdoc",
+	"json",
+	"regex",
+	"scss",
+	"sql",
+	"toml",
+	"xml",
+	"yaml",
+
+	-- Laravel: blade injects html and php, and php leans on php_only
+	"blade",
+	"php",
+	"php_only",
+	"phpdoc",
+
+	-- Angular: templates plus the TypeScript side
+	"angular",
+	"tsx",
+	"typescript",
+})
+
+-- Nvim gives an Angular template the "htmlangular" filetype, recognised from
+-- markers like *ngIf or @if rather than the file name, and it has no parser of
+-- that name; the angular grammar is the one that parses it.
+vim.treesitter.language.register("angular", "htmlangular")
+
+vim.api.nvim_create_autocmd("FileType", {
+	group = augroup("treesitter"),
+	callback = function(ev)
+		local size = vim.api.nvim_buf_get_offset(ev.buf, vim.api.nvim_buf_line_count(ev.buf))
+		if size > 512 * 1024 then
+			return
+		end
+		pcall(vim.treesitter.start, ev.buf)
+	end,
+})
 
 -- vim: ts=4 sw=4 noet
