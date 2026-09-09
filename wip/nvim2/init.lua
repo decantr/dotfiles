@@ -1156,7 +1156,17 @@ vim.api.nvim_create_autocmd("FileType", {
 		if size > 512 * 1024 then
 			return
 		end
-		pcall(vim.treesitter.start, ev.buf)
+		if not pcall(vim.treesitter.start, ev.buf) then
+			return
+		end
+
+		-- indentexpr returns a column count, which 'noexpandtab' writes as tabs,
+		-- and the module reads vim.fn.shiftwidth() so shiftwidth=0 resolves to
+		-- tabstop. Only take over where the grammar ships an indents query.
+		local lang = vim.treesitter.language.get_lang(vim.bo[ev.buf].filetype)
+		if lang and vim.treesitter.query.get(lang, "indents") then
+			vim.bo[ev.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+		end
 	end,
 })
 
