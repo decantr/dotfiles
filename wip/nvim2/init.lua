@@ -356,6 +356,13 @@ vim.diagnostic.config({
 
 ---@type table<string, vim.lsp.Config>
 local servers = {
+	-- Attached to blade for imports and class hover in Livewire single-file
+	-- components; 0.10.0 skips .blade.php by extension, so members stay unresolved.
+	phpantom_lsp = {
+		cmd = { "phpantom_lsp", "--stdio" },
+		filetypes = { "php", "blade" },
+		root_markers = { ".phpantom.toml", "composer.json", ".git" },
+	},
 	lua_ls = {
 		cmd = { "lua-language-server" },
 		filetypes = { "lua" },
