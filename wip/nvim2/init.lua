@@ -459,8 +459,17 @@ local function gh(repo)
 	return "https://github.com/" .. repo
 end
 
-local function editFile(path)
+local function gotoLine(lnum)
+	if not lnum then
+		return
+	end
+	vim.api.nvim_win_set_cursor(0, { math.min(lnum, vim.api.nvim_buf_line_count(0)), 0 })
+	vim.cmd("normal! zz")
+end
+
+local function editFile(path, lnum)
 	vim.cmd.edit(vim.fn.fnameescape(path))
+	gotoLine(lnum)
 end
 
 local function listFiles()
@@ -579,6 +588,13 @@ local function pick(title, items, on_choice)
 	local query, matches, index = "", items, 1
 	local marks, caret = {}, 0
 
+	-- A trailing ':116' (or ':116:8' pasted from a stack trace) is a jump target,
+	-- so it filters nothing and the choice opens there instead.
+	local function queryParts()
+		local text, lnum = query:match("^(.-):(%d+):?%d*$")
+		return text or query, tonumber(lnum)
+	end
+
 	-- Query editing counts characters, not bytes, so multibyte input survives.
 	local function beforeCaret()
 		return vim.fn.strcharpart(query, 0, caret)
@@ -599,7 +615,8 @@ local function pick(title, items, on_choice)
 	end
 
 	local function render()
-		matches = query == "" and items or vim.fn.matchfuzzy(items, query)
+		local text = queryParts()
+		matches = text == "" and items or vim.fn.matchfuzzy(items, text)
 		index = math.max(1, math.min(index, #matches))
 
 		local lines = {}
@@ -692,13 +709,15 @@ local function pick(title, items, on_choice)
 		error(err)
 	end
 
+	local _, lnum = queryParts()
+
 	if quickfix then
 		-- Only path-like items belong in a quickfix list; help tags and keymaps do not.
 		local entries = {}
 		for _, item in ipairs(quickfix) do
 			local path = vim.fn.fnamemodify(item, ":p")
 			if vim.uv.fs_stat(path) then
-				table.insert(entries, { filename = path, lnum = 1, col = 1 })
+				table.insert(entries, { filename = path, lnum = lnum or 1, col = 1 })
 			end
 		end
 		if #entries == 0 then
@@ -711,7 +730,7 @@ local function pick(title, items, on_choice)
 	end
 
 	if choice then
-		on_choice(choice)
+		on_choice(choice, lnum)
 	end
 end
 
@@ -741,8 +760,9 @@ profiles.builtin = function()
 			pick("Files", listFiles(), editFile)
 		end,
 		buffers = function()
-			pick("Buffers", listBuffers(), function(name)
+			pick("Buffers", listBuffers(), function(name, lnum)
 				vim.cmd.buffer(vim.fn.fnameescape(name))
+				gotoLine(lnum)
 			end)
 		end,
 		oldfiles = function()
