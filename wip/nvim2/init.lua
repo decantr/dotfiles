@@ -503,13 +503,20 @@ local function listOldfiles()
 	return out
 end
 
-local function listGitFiles(include_untracked)
-	local root = vim.system({ "git", "rev-parse", "--show-toplevel" }, { text = true }):wait()
-	if root.code ~= 0 then
+local function gitRoot()
+	local res = vim.system({ "git", "rev-parse", "--show-toplevel" }, { text = true }):wait()
+	if res.code ~= 0 then
 		vim.notify("not in a git repository", vim.log.levels.WARN)
+		return nil
+	end
+	return vim.trim(res.stdout)
+end
+
+local function listGitFiles(include_untracked)
+	local root = gitRoot()
+	if not root then
 		return {}
 	end
-	root = vim.trim(root.stdout)
 
 	-- -z keeps git from quoting and octal-escaping non-ASCII names, and -uall
 	-- lists the files inside an untracked directory rather than the directory.
@@ -535,6 +542,51 @@ local function listGitFiles(include_untracked)
 		end
 	end
 	return out
+end
+
+-- One entry per hunk of `git diff HEAD`, formatted as 'path:lnum  mark text' so
+-- the query matches a file name, a line number or the changed line itself.
+-- Untracked files have no diff, so they never show up here.
+local function listHunks()
+	local root = gitRoot()
+	if not root then
+		return {}
+	end
+
+	local cmd = { "git", "-C", root, "--no-pager", "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0" }
+	local res = vim.system(cmd, { text = true }):wait()
+
+	local out, path, hunk = {}, nil, nil
+	for _, line in ipairs(vim.split(res.stdout or "", "\n", { trimempty = true })) do
+		if vim.startswith(line, "+++ ") then
+			-- A deleted file reads '+++ /dev/null': no path, so no line to jump to.
+			local file = line:match('^%+%+%+ "?b/(.-)"?$')
+			path, hunk = file and vim.fn.fnamemodify(vim.fs.joinpath(root, file), ":.") or nil, nil
+		elseif vim.startswith(line, "@@") then
+			hunk = nil
+			local old_count, new_start, new_count = line:match("^@@ %-%d+,?(%d*) %+(%d+),?(%d*) @@")
+			if path and new_start then
+				old_count = tonumber(old_count) or 1
+				new_count = tonumber(new_count) or 1
+				local mark = "~"
+				if new_count == 0 then
+					mark = "_"
+				elseif old_count == 0 then
+					mark = "+"
+				end
+				hunk = { path = path, lnum = math.max(tonumber(new_start), 1), mark = mark, text = "" }
+				table.insert(out, hunk)
+			end
+		elseif hunk and hunk.text == "" and line:match("^[+-]") then
+			hunk.text = vim.trim(line:sub(2))
+		end
+	end
+
+	local items = {}
+	for _, h in ipairs(out) do
+		table.insert(items, ("%s:%d  %s %s"):format(h.path, h.lnum, h.mark, h.text))
+	end
+	return items
 end
 
 -- The explorer should start where the file you are looking at lives, so every
@@ -722,9 +774,14 @@ local function pick(title, items, on_choice)
 		-- Only path-like items belong in a quickfix list; help tags and keymaps do not.
 		local entries = {}
 		for _, item in ipairs(quickfix) do
-			local path = vim.fn.fnamemodify(item, ":p")
+			-- A hunk carries its own 'path:lnum' prefix; a plain file does not.
+			local name, at = item:match("^(.-):(%d+)")
+			local path = name and vim.fn.fnamemodify(name, ":p")
+			if not (path and vim.uv.fs_stat(path)) then
+				path, at = vim.fn.fnamemodify(item, ":p"), nil
+			end
 			if vim.uv.fs_stat(path) then
-				table.insert(entries, { filename = path, lnum = lnum or 1, col = 1 })
+				table.insert(entries, { filename = path, lnum = tonumber(at) or lnum or 1, col = 1 })
 			end
 		end
 		if #entries == 0 then
@@ -739,6 +796,15 @@ local function pick(title, items, on_choice)
 	if choice then
 		on_choice(choice, lnum)
 	end
+end
+
+local function pickHunks()
+	pick("Hunks", listHunks(), function(item)
+		local path, lnum = item:match("^(.-):(%d+)  ")
+		if path then
+			editFile(path, tonumber(lnum))
+		end
+	end)
 end
 
 -- telescope-fzf-native ships C that has to be compiled after install.
@@ -777,9 +843,6 @@ profiles.builtin = function()
 		end,
 		git = function(all)
 			pick(gitTitle(all), listGitFiles(all), editFile)
-		end,
-		help = function()
-			pick("Help", vim.fn.getcompletion("", "help"), vim.cmd.help)
 		end,
 		grep = ":silent grep! ",
 		explorer = "<cmd>Lexplore<CR>",
@@ -844,7 +907,6 @@ profiles.mini = function()
 		files = picker.builtin.files,
 		buffers = picker.builtin.buffers,
 		grep = picker.builtin.grep_live,
-		help = picker.builtin.help,
 		oldfiles = function()
 			picker.start({ source = { items = listOldfiles(), name = "Old files" } })
 		end,
@@ -890,7 +952,6 @@ profiles.fzf = function()
 		files = fzf.files,
 		buffers = fzf.buffers,
 		grep = fzf.live_grep,
-		help = fzf.helptags,
 		oldfiles = fzf.oldfiles,
 		-- fzf's own git_status binds ctrl-x to `git reset`, which would collide
 		-- with mark-all, so drive a plain list through the file actions instead.
@@ -967,7 +1028,6 @@ profiles.telescope = function()
 		files = builtin.find_files,
 		buffers = builtin.buffers,
 		grep = builtin.live_grep,
-		help = builtin.help_tags,
 		oldfiles = builtin.oldfiles,
 		-- telescope's git_status binds <Tab> to stage/unstage, which would collide
 		-- with marking, so build a plain picker over the same list.
@@ -1016,7 +1076,7 @@ local function setupUi(name)
 	map("n", "<leader>M", function()
 		actions.git(true)
 	end, { desc = "git: modified files, untracked included" })
-	map("n", "<leader>h", actions.help, { desc = "find: help tags" })
+	map("n", "<leader>h", pickHunks, { desc = "git: changed hunks" })
 	map("n", "<leader>e", actions.explorer, { desc = "explorer: open at cwd" })
 	map("n", "\\", actions.reveal, { desc = "explorer: open at current file" })
 end
