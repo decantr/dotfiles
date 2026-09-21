@@ -146,6 +146,7 @@ map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "terminal: leave insert mode" })
 
 map("n", "<leader>s", ":%s/\\<<C-r><C-w>\\>//g<Left><Left>", { desc = "search: substitute word under cursor" })
 map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "diagnostics: send to loclist" })
+map("n", "<leader>d", vim.diagnostic.open_float, { desc = "diagnostics: show full message" })
 map("n", "<leader>w", "<cmd>write<CR>", { desc = "file: write buffer" })
 
 map({ "n", "v" }, "<leader>=", function()
@@ -336,12 +337,19 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "FocusGained" }, {
 -- DIAGNOSTICS
 -- ============================================================
 
+-- phpstan and friends send a paragraph per message, which runs off the screen.
+local function diagnosticHeading(diagnostic)
+	local line = diagnostic.message:match("^[^\n]*")
+	local heading = line:match("^(.-[.!?])%s") or line
+	return heading == diagnostic.message and heading or heading .. " …"
+end
+
 vim.diagnostic.config({
 	severity_sort = true,
 	update_in_insert = false,
 	underline = { severity = { min = vim.diagnostic.severity.WARN } },
-	virtual_text = { current_line = false, spacing = 2 },
-	float = { border = "rounded", source = "if_many" },
+	virtual_text = { current_line = false, spacing = 2, format = diagnosticHeading },
+	float = { border = "rounded", source = "if_many", max_width = 80 },
 	jump = {
 		on_jump = function(_, bufnr)
 			vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
