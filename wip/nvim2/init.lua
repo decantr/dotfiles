@@ -1252,10 +1252,14 @@ local function phpTestCommand(buf, root, scope)
 	return cmd
 end
 
-local function runTest(test)
+local function closeTest()
 	if test_term_buf and vim.api.nvim_buf_is_valid(test_term_buf) then
 		vim.api.nvim_buf_delete(test_term_buf, { force = true })
 	end
+end
+
+local function runTest(test)
+	closeTest()
 
 	vim.cmd("botright 15new")
 	vim.fn.jobstart(test.cmd, { term = true, cwd = test.root })
@@ -1296,6 +1300,7 @@ map("n", "<leader>tl", function()
 	end
 	runTest(last_test)
 end, { desc = "test: rerun last" })
+map("n", "<leader>tq", closeTest, { desc = "test: close output" })
 
 -- ============================================================
 -- KEYMAP CHEATSHEET
