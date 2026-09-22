@@ -49,7 +49,8 @@ vim.o.softtabstop = 0
 vim.o.shiftround = true
 
 -- Built-in completion, driven by the LSP client. See `:help ins-completion`.
-vim.o.completeopt = "menuone,noselect,popup,fuzzy"
+-- noinsert keeps the first item highlighted, so <CR> always has an item to accept.
+vim.o.completeopt = "menuone,noinsert,popup,fuzzy"
 vim.o.wildmode = "longest:full,full"
 vim.o.wildoptions = "pum,fuzzy,tagfile"
 vim.opt.wildignore:append({ "*/.git/*", "*/node_modules/*", "*/target/*", "*/dist/*" })
@@ -158,6 +159,14 @@ map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { desc = "lsp: code act
 map("i", "<C-Space>", function()
 	vim.lsp.completion.get()
 end, { desc = "lsp: trigger completion (alias for `<C-x><C-o>`)" })
+
+-- Built-in <CR> only accepts after an arrow key, and never fires the "accept" that expands LSP snippets and imports.
+map("i", "<CR>", function()
+	if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ "selected" }).selected ~= -1 then
+		return "<C-y>"
+	end
+	return "<CR>"
+end, { expr = true, desc = "completion: accept selected item (alias for `<C-y>`)" })
 
 -- ============================================================
 -- AUTOCOMMANDS
