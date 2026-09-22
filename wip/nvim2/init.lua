@@ -362,6 +362,30 @@ vim.diagnostic.config({
 -- ============================================================
 -- Configured with the built-in client, no lspconfig. See `:help vim.lsp.config`.
 
+-- phpantom runs PHPStan only on save, and drops a save that arrives before its index is built.
+local phpantom_indexed = {}
+
+local function requestPhpstan(client, bufnr)
+	if not vim.bo[bufnr].modified then
+		client:notify("textDocument/didSave", { textDocument = { uri = vim.uri_from_bufnr(bufnr) } })
+	end
+end
+
+vim.api.nvim_create_autocmd("LspProgress", {
+	group = augroup("phpantom"),
+	pattern = "end",
+	callback = function(ev)
+		local client = vim.lsp.get_client_by_id(ev.data.client_id)
+		if not client or ev.data.params.token ~= "phpantom/full-index" or phpantom_indexed[client.id] then
+			return
+		end
+		phpantom_indexed[client.id] = true
+		for bufnr in pairs(client.attached_buffers) do
+			requestPhpstan(client, bufnr)
+		end
+	end,
+})
+
 ---@type table<string, vim.lsp.Config>
 local servers = {
 	-- Attached to blade for imports and class hover in Livewire single-file
@@ -370,6 +394,18 @@ local servers = {
 		cmd = { "phpantom_lsp", "--stdio" },
 		filetypes = { "php", "blade" },
 		root_markers = { ".phpantom.toml", "composer.json", ".git" },
+		-- Nvim answers its refresh with a workspace pull, which never updates an open buffer.
+		on_init = function(client)
+			local provider = client.server_capabilities.diagnosticProvider
+			if provider then
+				provider.workspaceDiagnostics = false
+			end
+		end,
+		on_attach = function(client, bufnr)
+			if phpantom_indexed[client.id] then
+				requestPhpstan(client, bufnr)
+			end
+		end,
 	},
 	lua_ls = {
 		cmd = { "lua-language-server" },
