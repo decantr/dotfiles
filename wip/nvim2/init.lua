@@ -466,6 +466,20 @@ vim.api.nvim_create_autocmd("LspAttach", {
 		end
 
 		if client:supports_method("textDocument/completion") then
+			-- autotrigger only fires on triggerCharacters, so a bare name like Pest's `it(` never opened the menu.
+			local provider = client.server_capabilities.completionProvider
+			local trigger_chars = provider.triggerCharacters or {}
+			local seen = {}
+			for _, char in ipairs(trigger_chars) do
+				seen[char] = true
+			end
+			for char in ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"):gmatch(".") do
+				if not seen[char] then
+					table.insert(trigger_chars, char)
+				end
+			end
+			provider.triggerCharacters = trigger_chars
+
 			vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
 		end
 
