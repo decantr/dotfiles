@@ -135,18 +135,18 @@ local map = vim.keymap.set
 
 map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "search: clear highlight" })
 
-map("n", "<C-h>", "<C-w><C-h>", { desc = "window: focus left" })
-map("n", "<C-j>", "<C-w><C-j>", { desc = "window: focus lower" })
-map("n", "<C-k>", "<C-w><C-k>", { desc = "window: focus upper" })
-map("n", "<C-l>", "<C-w><C-l>", { desc = "window: focus right" })
+map("n", "<C-h>", "<C-w><C-h>", { desc = "window: focus left (alias for `<C-w>h`)" })
+map("n", "<C-j>", "<C-w><C-j>", { desc = "window: focus lower (alias for `<C-w>j`)" })
+map("n", "<C-k>", "<C-w><C-k>", { desc = "window: focus upper (alias for `<C-w>k`)" })
+map("n", "<C-l>", "<C-w><C-l>", { desc = "window: focus right (alias for `<C-w>l`)" })
 
 -- Picker and explorer keymaps live in the FILE PICKER & EXPLORER section below.
 
-map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "terminal: leave insert mode" })
+map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "terminal: leave insert mode (alias for `<C-\\><C-n>`)" })
 
 map("n", "<leader>s", ":%s/\\<<C-r><C-w>\\>//g<Left><Left>", { desc = "search: substitute word under cursor" })
 map("n", "<leader>q", vim.diagnostic.setloclist, { desc = "diagnostics: send to loclist" })
-map("n", "<leader>d", vim.diagnostic.open_float, { desc = "diagnostics: show full message" })
+map("n", "<leader>d", vim.diagnostic.open_float, { desc = "diagnostics: show full message (alias for `<C-w>d`)" })
 map("n", "<leader>w", "<cmd>write<CR>", { desc = "file: write buffer" })
 
 map({ "n", "v" }, "<leader>=", function()
@@ -157,7 +157,7 @@ map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { desc = "lsp: code act
 
 map("i", "<C-Space>", function()
 	vim.lsp.completion.get()
-end, { desc = "lsp: trigger completion" })
+end, { desc = "lsp: trigger completion (alias for `<C-x><C-o>`)" })
 
 -- ============================================================
 -- AUTOCOMMANDS
@@ -1126,7 +1126,7 @@ local function setupUi(name)
 
 	ui_profile = name
 	map("n", "<leader><leader>", actions.files, { desc = "find: files" })
-	map("n", "<leader>f", actions.files, { desc = "find: files" })
+	map("n", "<leader>f", actions.files, { desc = "find: files (alias for `<leader><leader>`)" })
 	map("n", "<leader>b", actions.buffers, { desc = "find: buffers" })
 	map("n", "<leader>g", actions.grep, { desc = "find: grep" })
 	map("n", "<leader>o", actions.oldfiles, { desc = "find: old files" })
@@ -1189,7 +1189,7 @@ vim.api.nvim_create_autocmd("FileType", {
 
 		vim.keymap.set("n", "<Tab>", "<Plug>NetrwLocalBrowseCheck", vim.tbl_extend("force", opts, {
 			remap = true,
-			desc = "netrw: expand or collapse",
+			desc = "netrw: expand or collapse (alias for netrw's `<CR>`)",
 		}))
 
 		-- netrw only opens the preview; make the same key close it again.
@@ -1204,10 +1204,10 @@ vim.api.nvim_create_autocmd("FileType", {
 		end, vim.tbl_extend("force", opts, { desc = "netrw: toggle preview" }))
 
 		-- netrw claims <C-l> for refresh, which shadows the global window motion.
-		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "netrw: focus right window" }))
+		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "netrw: focus right window (alias for `<C-w>l`)" }))
 		vim.keymap.set("n", "<C-r>", "<Plug>NetrwRefresh", vim.tbl_extend("force", opts, {
 			remap = true,
-			desc = "netrw: refresh listing",
+			desc = "netrw: refresh listing (alias for netrw's `<C-l>`)",
 		}))
 	end,
 })
