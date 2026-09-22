@@ -1213,6 +1213,87 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 
 -- ============================================================
+-- TESTS
+-- ============================================================
+-- Runs in a terminal split, so output keeps its colours and the run can be read after.
+
+local last_test, test_term_buf
+
+-- Pest filters on the description, phpunit on the method name.
+local function nearestTestName(buf, lnum)
+	for i = lnum, 1, -1 do
+		local line = vim.api.nvim_buf_get_lines(buf, i - 1, i, false)[1]
+		local _, name = line:match("^%s*it%s*%(%s*(['\"])(.-)%1")
+		if not name then
+			_, name = line:match("^%s*test%s*%(%s*(['\"])(.-)%1")
+		end
+		name = name or line:match("function%s+(test[%w_]*)%s*%(")
+		if name then
+			return name
+		end
+	end
+end
+
+local function phpTestCommand(buf, root, scope)
+	local runner = vim.uv.fs_stat(vim.fs.joinpath(root, "vendor/bin/pest")) and "vendor/bin/pest" or "vendor/bin/phpunit"
+	local file = vim.fs.relpath(root, vim.api.nvim_buf_get_name(buf))
+	local cmd = { runner, file }
+	if scope == "nearest" then
+		local name = nearestTestName(buf, vim.api.nvim_win_get_cursor(0)[1])
+		if not name then
+			return nil, "no test above the cursor"
+		end
+		vim.list_extend(cmd, { "--filter", vim.fn.escape(name, "\\^$.*+?()[]{}|/") })
+	end
+	return cmd
+end
+
+local function runTest(test)
+	if test_term_buf and vim.api.nvim_buf_is_valid(test_term_buf) then
+		vim.api.nvim_buf_delete(test_term_buf, { force = true })
+	end
+
+	vim.cmd("botright 15new")
+	vim.fn.jobstart(test.cmd, { term = true, cwd = test.root })
+	test_term_buf = vim.api.nvim_get_current_buf()
+	vim.cmd.wincmd("p")
+	last_test = test
+end
+
+local function testScope(scope)
+	return function()
+		local buf = vim.api.nvim_get_current_buf()
+		if vim.bo[buf].filetype ~= "php" then
+			vim.notify("no test runner for " .. vim.bo[buf].filetype, vim.log.levels.WARN)
+			return
+		end
+
+		local root = vim.fs.root(buf, "composer.json")
+		if not root then
+			vim.notify("no composer.json above this file", vim.log.levels.WARN)
+			return
+		end
+
+		local cmd, err = phpTestCommand(buf, root, scope)
+		if not cmd then
+			vim.notify(err, vim.log.levels.WARN)
+			return
+		end
+		runTest({ cmd = cmd, root = root })
+	end
+end
+
+map("n", "<leader>tt", testScope("file"), { desc = "test: run file" })
+map("n", "<leader>tr", testScope("nearest"), { desc = "test: run nearest above cursor" })
+map("n", "<leader>tl", function()
+	if not last_test then
+		vim.notify("no test has run yet", vim.log.levels.WARN)
+		return
+	end
+	runTest(last_test)
+end, { desc = "test: rerun last" })
+
+-- ============================================================
 -- KEYMAP CHEATSHEET
 -- ============================================================
 -- Every keymap records the id of the script that created it. A throwaway map
