@@ -1238,6 +1238,10 @@ local function phpTestCommand(buf, root, scope)
 	local runner = vim.uv.fs_stat(vim.fs.joinpath(root, "vendor/bin/pest")) and "vendor/bin/pest" or "vendor/bin/phpunit"
 	local file = vim.fs.relpath(root, vim.api.nvim_buf_get_name(buf))
 	local cmd = { runner, file }
+	-- Refusing here keeps last_test pointing at a real test when the wrong file is focused.
+	if not nearestTestName(buf, vim.api.nvim_buf_line_count(buf)) then
+		return nil, "no tests in this file"
+	end
 	if scope == "nearest" then
 		local name = nearestTestName(buf, vim.api.nvim_win_get_cursor(0)[1])
 		if not name then
