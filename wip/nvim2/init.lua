@@ -153,6 +153,8 @@ map({ "n", "v" }, "<leader>=", function()
 	vim.lsp.buf.format({ async = true })
 end, { desc = "lsp: format buffer" })
 
+map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { desc = "lsp: code action (alias for `gra`)" })
+
 map("i", "<C-Space>", function()
 	vim.lsp.completion.get()
 end, { desc = "lsp: trigger completion" })
