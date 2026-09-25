@@ -81,6 +81,29 @@ vim.schedule(function()
 	vim.o.clipboard = "unnamedplus"
 end)
 
+-- lunaperche leaves the float groups unset and inverts StatusLine, so patch both on every load.
+local function fillGaps()
+	local function hlOf(name)
+		return vim.api.nvim_get_hl(0, { name = name, link = false })
+	end
+
+	local normal, separator = hlOf("Normal"), hlOf("WinSeparator")
+	local menu, dim = hlOf("Pmenu"), hlOf("NonText")
+
+	vim.api.nvim_set_hl(0, "NormalFloat", { link = "Normal" })
+	-- lunaperche gives WinSeparator a solid grey bg, which a float border must not inherit
+	vim.api.nvim_set_hl(0, "FloatBorder", { fg = separator.fg, bg = normal.bg })
+	vim.api.nvim_set_hl(0, "FloatTitle", { fg = normal.fg, bg = normal.bg, bold = true })
+	vim.api.nvim_set_hl(0, "StatusLine", { fg = normal.fg, bg = menu.bg })
+	vim.api.nvim_set_hl(0, "StatusLineNC", { fg = dim.fg, bg = menu.bg })
+end
+
+vim.api.nvim_create_autocmd("ColorScheme", {
+	group = vim.api.nvim_create_augroup("theme_fill_gaps", { clear = true }),
+	pattern = "lunaperche",
+	callback = fillGaps,
+})
+
 pcall(vim.cmd.colorscheme, "lunaperche")
 
 -- ============================================================
