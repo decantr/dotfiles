@@ -49,8 +49,10 @@ vim.o.softtabstop = 0
 vim.o.shiftround = true
 
 -- Built-in completion, driven by the LSP client. See `:help ins-completion`.
--- noinsert keeps the first item highlighted, so <CR> always has an item to accept.
+-- noinsert highlights the first LSP item for <CR>; 'autocomplete' forces noselect regardless.
 vim.o.completeopt = "menuone,noinsert,popup,fuzzy"
+-- Sources for 'autocomplete', which only runs in buffers without an LSP (see the completion autocmd).
+vim.o.complete = ".^5,w^5,b^5,u^5"
 vim.o.wildmode = "longest:full,full"
 vim.o.wildoptions = "pum,fuzzy,tagfile"
 vim.opt.wildignore:append({ "*/.git/*", "*/node_modules/*", "*/target/*", "*/dist/*" })
@@ -175,6 +177,15 @@ end, { expr = true, desc = "completion: accept selected item (alias for `<C-y>`)
 local function augroup(name)
 	return vim.api.nvim_create_augroup("cfg." .. name, { clear = true })
 end
+
+-- Checked on InsertEnter because an LSP can attach late; LSP and prompt buffers (Telescope) skip it.
+vim.api.nvim_create_autocmd("InsertEnter", {
+	group = augroup("completion"),
+	callback = function(ev)
+		local has_lsp = #vim.lsp.get_clients({ bufnr = ev.buf, method = "textDocument/completion" }) > 0
+		vim.bo[ev.buf].autocomplete = vim.bo[ev.buf].buftype == "" and not has_lsp
+	end,
+})
 
 vim.api.nvim_create_autocmd("TextYankPost", {
 	group = augroup("yank"),
@@ -468,6 +479,55 @@ for name, config in pairs(servers) do
 	end
 end
 
+local signature_ns = vim.api.nvim_create_namespace("cfg.lsp.signature")
+
+local function isSignatureTrigger(buf, char)
+	for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, method = "textDocument/signatureHelp" })) do
+		local provider = client.server_capabilities.signatureHelpProvider or {}
+		if vim.list_contains(provider.triggerCharacters or {}, char)
+			or vim.list_contains(provider.retriggerCharacters or {}, char) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Not vim.lsp.buf.signature_help(): it leaves the old float up when the server answers nothing.
+local function showSignature(buf)
+	vim.lsp.buf_request_all(buf, "textDocument/signatureHelp", function(client)
+		return vim.lsp.util.make_position_params(0, client.offset_encoding)
+	end, function(results)
+		if vim.api.nvim_get_current_buf() ~= buf or vim.fn.mode() ~= "i" then
+			return
+		end
+
+		for client_id, response in pairs(results) do
+			local client = vim.lsp.get_client_by_id(client_id)
+			local result = response.result
+			if client and result and result.signatures and #result.signatures > 0 then
+				local triggers = vim.tbl_get(client.server_capabilities, "signatureHelpProvider", "triggerCharacters")
+				local lines, hl = vim.lsp.util.convert_signature_help_to_markdown_lines(result, vim.bo[buf].filetype, triggers)
+				if lines and #lines > 0 then
+					local float_buf = vim.lsp.util.open_floating_preview(lines, "markdown", {
+						focus = false,
+						anchor_bias = "above",
+						close_events = { "InsertLeave" },
+					})
+					if hl then
+						vim.hl.range(float_buf, signature_ns, "LspSignatureActiveParameter", { hl[1], hl[2] }, { hl[3], hl[4] })
+					end
+					return
+				end
+			end
+		end
+
+		local float = vim.b[buf].lsp_floating_preview
+		if float and vim.api.nvim_win_is_valid(float) then
+			vim.api.nvim_win_close(float, true)
+		end
+	end)
+end
+
 vim.api.nvim_create_autocmd("LspAttach", {
 	group = augroup("lsp"),
 	callback = function(ev)
@@ -492,6 +552,25 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			provider.triggerCharacters = trigger_chars
 
 			vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
+		end
+
+		if client:supports_method("textDocument/signatureHelp") then
+			local group = vim.api.nvim_create_augroup("cfg.lsp.signature", { clear = false })
+			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
+			vim.api.nvim_create_autocmd("InsertCharPre", {
+				group = group,
+				buffer = ev.buf,
+				callback = function()
+					local float = vim.b[ev.buf].lsp_floating_preview
+					local is_open = float ~= nil and vim.api.nvim_win_is_valid(float)
+					-- Scheduled so the request sees the typed char; re-requested while open to move the active parameter.
+					if is_open or isSignatureTrigger(ev.buf, vim.v.char) then
+						vim.schedule(function()
+							showSignature(ev.buf)
+						end)
+					end
+				end,
+			})
 		end
 
 		if client:supports_method("textDocument/documentHighlight") then
