@@ -81,6 +81,10 @@ vim.schedule(function()
 	vim.o.clipboard = "unnamedplus"
 end)
 
+-- true: render via cterm so every colour comes from the terminal palette and follows it automatically
+-- false: lunaperche's own gui palette, with the fixes below for groups it leaves undefined
+local use_terminal_colors = true
+
 -- lunaperche leaves the float groups unset and inverts StatusLine, so patch both on every load.
 local function fillGaps()
 	local function hlOf(name)
@@ -98,13 +102,25 @@ local function fillGaps()
 	vim.api.nvim_set_hl(0, "StatusLineNC", { fg = dim.fg, bg = menu.bg })
 end
 
+local function fillTermGaps()
+	-- default gives Whitespace no cterm colour, so listchars read as body text
+	vim.api.nvim_set_hl(0, "Whitespace", { ctermfg = 8 })
+end
+
+-- "default" is the only built-in that stays inside ANSI 0-15 and leaves Normal's bg unset
+local scheme = use_terminal_colors and "default" or "lunaperche"
+
 vim.api.nvim_create_autocmd("ColorScheme", {
 	group = vim.api.nvim_create_augroup("theme_fill_gaps", { clear = true }),
-	pattern = "lunaperche",
-	callback = fillGaps,
+	pattern = scheme,
+	callback = use_terminal_colors and fillTermGaps or fillGaps,
 })
 
-pcall(vim.cmd.colorscheme, "lunaperche")
+if use_terminal_colors then
+	vim.o.termguicolors = false
+end
+
+pcall(vim.cmd.colorscheme, scheme)
 
 -- ============================================================
 -- STATUSLINE
