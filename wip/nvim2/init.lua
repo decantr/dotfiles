@@ -103,8 +103,12 @@ local function fillGaps()
 end
 
 local function fillTermGaps()
-	-- default gives Whitespace no cterm colour, so listchars read as body text
+	-- default leaves these two cterm-less, so with termguicolors off they render as plain body text
 	vim.api.nvim_set_hl(0, "Whitespace", { ctermfg = 8 })
+	-- 7 and 8 are the palette's two greys; which one separates from the background depends on it
+	vim.api.nvim_set_hl(0, "CursorLine", { ctermbg = vim.o.background == "light" and 7 or 8 })
+	-- default picks Visual's cterm pair from &background, so a mismatched palette hides it; reverse cannot
+	vim.api.nvim_set_hl(0, "Visual", { cterm = { reverse = true } })
 end
 
 -- "default" is the only built-in that stays inside ANSI 0-15 and leaves Normal's bg unset
