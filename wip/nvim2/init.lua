@@ -103,12 +103,22 @@ local function fillGaps()
 end
 
 local function fillTermGaps()
+	-- 0 and 15 are the terminal's own background and foreground, so a panel needs one of the mid greys
+	local panel = vim.o.background == "light" and 7 or 8
+
 	-- default leaves these two cterm-less, so with termguicolors off they render as plain body text
 	vim.api.nvim_set_hl(0, "Whitespace", { ctermfg = 8 })
-	-- 7 and 8 are the palette's two greys; which one separates from the background depends on it
-	vim.api.nvim_set_hl(0, "CursorLine", { ctermbg = vim.o.background == "light" and 7 or 8 })
+	vim.api.nvim_set_hl(0, "CursorLine", { ctermbg = panel })
 	-- default picks Visual's cterm pair from &background, so a mismatched palette hides it; reverse cannot
 	vim.api.nvim_set_hl(0, "Visual", { cterm = { reverse = true } })
+
+	-- default inverts Pmenu and colours the float groups in gui only, so popups invert or vanish
+	for _, group in ipairs({ "Pmenu", "PmenuSbar", "NormalFloat", "FloatBorder" }) do
+		vim.api.nvim_set_hl(0, group, { ctermfg = 0, ctermbg = panel })
+	end
+	vim.api.nvim_set_hl(0, "FloatTitle", { ctermfg = 0, ctermbg = panel, cterm = { bold = true } })
+	vim.api.nvim_set_hl(0, "PmenuSel", { ctermfg = 0, ctermbg = 15, cterm = { bold = true } })
+	vim.api.nvim_set_hl(0, "PmenuThumb", { ctermbg = 15 })
 end
 
 -- "default" is the only built-in that stays inside ANSI 0-15 and leaves Normal's bg unset
