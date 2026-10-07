@@ -869,6 +869,8 @@ local function pick(title, items, on_choice)
 	local win = vim.api.nvim_open_win(buf, true, conf)
 	vim.bo[buf].bufhidden = "wipe"
 	vim.wo[win].cursorline = true
+	-- CursorLine shares the float's panel bg, so the selected row needs the menu pair instead
+	vim.wo[win].winhighlight = "EndOfBuffer:,CursorLine:PmenuSel"
 
 	local query, matches, index = "", items, 1
 	local marks, caret = {}, 0
