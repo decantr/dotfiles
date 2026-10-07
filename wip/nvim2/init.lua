@@ -210,6 +210,8 @@ map({ "n", "v" }, "<leader>=", function()
 end, { desc = "lsp: format buffer" })
 
 map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { desc = "lsp: code action (alias for `gra`)" })
+map("n", "<leader>ci", vim.lsp.buf.incoming_calls, { desc = "lsp: incoming calls" })
+map("n", "<leader>co", vim.lsp.buf.outgoing_calls, { desc = "lsp: outgoing calls" })
 
 map("i", "<C-Space>", function()
 	vim.lsp.completion.get()
@@ -467,8 +469,9 @@ local servers = {
 	-- components; 0.10.0 skips .blade.php by extension, so members stay unresolved.
 	phpantom_lsp = {
 		cmd = { "phpantom_lsp", "--stdio" },
-		filetypes = { "php", "blade" },
-		root_markers = { ".phpantom.toml", "composer.json", ".git" },
+		filetypes = { "php", "blade", "yaml", "xml" },
+		-- No .git marker: yaml and xml would otherwise start it in any repo holding a stray config file.
+		root_markers = { ".phpantom.toml", "composer.json" },
 		-- Nvim answers its refresh with a workspace pull, which never updates an open buffer.
 		on_init = function(client)
 			local provider = client.server_capabilities.diagnosticProvider
@@ -638,6 +641,28 @@ vim.api.nvim_create_autocmd("LspAttach", {
 				buffer = ev.buf,
 				callback = vim.lsp.buf.clear_references,
 			})
+		end
+
+		if client:supports_method("textDocument/codeLens") then
+			vim.lsp.codelens.enable(true, { bufnr = ev.buf })
+
+			map("n", "<leader>cL", vim.lsp.codelens.run, { buffer = ev.buf, desc = "lsp: run code lens" })
+		end
+
+		-- Blade only: the treesitter foldexpr set in OPTIONS covers every grammar that ships a folds query.
+		if client:supports_method("textDocument/foldingRange") and vim.bo[ev.buf].filetype == "blade" then
+			local group = vim.api.nvim_create_augroup("cfg.lsp.fold", { clear = false })
+			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
+
+			local function useLspFolds()
+				-- [0] scopes the window value to this buffer, so other buffers in the window keep treesitter folds.
+				vim.wo[vim.api.nvim_get_current_win()][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
+			end
+
+			vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = ev.buf, callback = useLspFolds })
+			if vim.api.nvim_get_current_buf() == ev.buf then
+				useLspFolds()
+			end
 		end
 
 		if client:supports_method("textDocument/inlayHint") then
