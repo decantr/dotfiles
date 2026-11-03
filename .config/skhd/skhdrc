@@ -2,3 +2,4 @@
 
 # disable hide window hotkey
 cmd - h : skhd -k
+cmd + alt - h : skhd -k
