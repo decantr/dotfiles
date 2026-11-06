@@ -691,7 +691,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 --   fzf        fzf-lua + oil.nvim                        2 plugins + fzf binary
 --   telescope  telescope + neo-tree                      6 plugins + make
 
-local ui_profile = vim.env.NVIM_UI or "builtin"
+local ui_profile = vim.env.NVIM_UI or "telescope"
 
 local function gh(repo)
 	return "https://github.com/" .. repo
