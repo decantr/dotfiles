@@ -778,13 +778,16 @@ end
 -- One entry per hunk of `git diff HEAD`, formatted as 'path:lnum  mark text' so
 -- the query matches a file name, a line number or the changed line itself.
 -- Untracked files have no diff, so they never show up here.
-local function listHunks()
+local function listHunks(file)
 	local root = gitRoot()
 	if not root then
 		return {}
 	end
 
 	local cmd = { "git", "-C", root, "--no-pager", "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0" }
+	if file then
+		vim.list_extend(cmd, { "--", file })
+	end
 	local res = vim.system(cmd, { text = true }):wait()
 
 	local out, path, hunk = {}, nil, nil
@@ -1031,8 +1034,17 @@ local function pick(title, items, on_choice)
 	end
 end
 
-local function pickHunks()
-	pick("Hunks", listHunks(), function(item)
+local function pickHunks(all)
+	local file
+	if not all then
+		file = currentFile()
+		if not file then
+			vim.notify("no file in this buffer", vim.log.levels.WARN)
+			return
+		end
+	end
+
+	pick(all and "Hunks" or "Hunks: " .. vim.fn.fnamemodify(file, ":t"), listHunks(file), function(item)
 		local path, lnum = item:match("^(.-):(%d+)  ")
 		if path then
 			editFile(path, tonumber(lnum))
@@ -1323,7 +1335,12 @@ local function setupUi(name)
 	map("n", "<leader>M", function()
 		actions.git(true)
 	end, { desc = "git: modified files, untracked included" })
-	map("n", "<leader>h", pickHunks, { desc = "git: changed hunks" })
+	map("n", "<leader>h", function()
+		pickHunks(false)
+	end, { desc = "git: changed hunks in current file" })
+	map("n", "<leader>H", function()
+		pickHunks(true)
+	end, { desc = "git: changed hunks in all files" })
 	map("n", "<leader>e", actions.explorer, { desc = "explorer: open at cwd" })
 	map("n", "\\", actions.reveal, { desc = "explorer: open at current file" })
 end
