@@ -1058,6 +1058,20 @@ vim.api.nvim_create_autocmd("PackChanged", {
 	end,
 })
 
+vim.api.nvim_create_user_command("PackUpdate", function(o)
+	local names = #o.fargs > 0 and o.fargs or nil
+	vim.pack.update(names, { force = o.bang })
+end, {
+	nargs = "*",
+	bang = true,
+	desc = "update plugins; ! skips the review buffer",
+	complete = function()
+		return vim.tbl_map(function(plugin)
+			return plugin.spec.name
+		end, vim.pack.get())
+	end,
+})
+
 local profiles = {}
 
 profiles.builtin = function()
