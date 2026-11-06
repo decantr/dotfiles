@@ -526,6 +526,11 @@ local servers = {
 		filetypes = { "sh", "bash" },
 		root_markers = { ".git" },
 	},
+	mise = {
+		cmd = { "mise", "lsp" },
+		filetypes = { "toml" },
+		root_markers = { "mise.toml" } ,
+	},
 }
 
 for name, config in pairs(servers) do

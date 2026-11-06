@@ -25,8 +25,24 @@ require("conform").setup({
 		end
 	end,
 
+	-- reads the project's .prettierrc, so it follows each repo's style
+	formatters = {
+		bun_fmt = {
+			command = "bun",
+			args = { "fmt", "--stdin-filepath", "$FILENAME" },
+			stdin = true,
+		},
+	},
+
 	-- You can also specify external formatters in here.
 	formatters_by_ft = {
+		typescript = { "bun_fmt" },
+		javascript = { "bun_fmt" },
+		html = { "bun_fmt" },
+		htmlangular = { "bun_fmt" },
+		scss = { "bun_fmt" },
+		css = { "bun_fmt" },
+		json = { "bun_fmt" },
 		-- rust = { 'rustfmt' },
 		-- Conform can also run multiple formatters sequentially
 		-- python = { "isort", "black" },
