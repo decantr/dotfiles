@@ -515,6 +515,32 @@ local servers = {
 		cmd = { "typescript-language-server", "--stdio" },
 		filetypes = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
 		root_markers = { "tsconfig.json", "package.json", ".git" },
+		-- A project's own typescript wins; TS 7 ships no tsserver.js, so mise pins a 6.x fallback.
+		before_init = function(params)
+			local res = vim.system({ "mise", "where", "npm:typescript" }, { text = true }):wait()
+			if res.code == 0 then
+				params.initializationOptions = vim.tbl_deep_extend("force", params.initializationOptions or {}, {
+					tsserver = { fallbackPath = vim.fs.joinpath(vim.trim(res.stdout), "node_modules", "typescript", "lib") },
+				})
+			end
+		end,
+	},
+	angularls = {
+		bin = "ngserver",
+		-- Probe the project first so its Angular and TypeScript versions win over the bundled ones.
+		cmd = function(dispatchers, config)
+			local root = config.root_dir or vim.fn.getcwd()
+			return vim.lsp.rpc.start({
+				"ngserver",
+				"--stdio",
+				"--tsProbeLocations",
+				root,
+				"--ngProbeLocations",
+				root,
+			}, dispatchers)
+		end,
+		filetypes = { "typescript", "htmlangular" },
+		root_markers = { "angular.json", "nx.json" },
 	},
 	pyright = {
 		cmd = { "pyright-langserver", "--stdio" },
@@ -534,7 +560,9 @@ local servers = {
 }
 
 for name, config in pairs(servers) do
-	if vim.fn.executable(config.cmd[1]) == 1 then
+	local bin = config.bin or config.cmd[1]
+	config.bin = nil
+	if vim.fn.executable(bin) == 1 then
 		vim.lsp.config(name, config)
 		vim.lsp.enable(name)
 	end
@@ -613,6 +641,10 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			provider.triggerCharacters = trigger_chars
 
 			vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
+		end
+
+		if client:supports_method("textDocument/definition") then
+			map("n", "gd", vim.lsp.buf.definition, { buffer = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" })
 		end
 
 		if client:supports_method("textDocument/signatureHelp") then
@@ -1617,6 +1649,17 @@ require("nvim-treesitter").install({
 -- markers like *ngIf or @if rather than the file name, and it has no parser of
 -- that name; the angular grammar is the one that parses it.
 vim.treesitter.language.register("angular", "htmlangular")
+
+-- Content markers miss a template that only interpolates, so trust the project instead.
+vim.filetype.add({
+	pattern = {
+		[".*%.html"] = function(path)
+			if vim.fs.root(path, "angular.json") then
+				return "htmlangular"
+			end
+		end,
+	},
+})
 
 vim.api.nvim_create_autocmd("FileType", {
 	group = augroup("treesitter"),
