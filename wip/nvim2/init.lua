@@ -647,6 +647,10 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			map("n", "gd", vim.lsp.buf.definition, { buffer = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" })
 		end
 
+		if client:supports_method("textDocument/declaration") then
+			map("n", "gD", vim.lsp.buf.declaration, { buffer = ev.buf, desc = "lsp: go to declaration" })
+		end
+
 		if client:supports_method("textDocument/signatureHelp") then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.signature", { clear = false })
 			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
