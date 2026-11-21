@@ -40,6 +40,7 @@ input {
 output "DP-1" {
 	mode "5120x2160@120.000"
 	scale 2
+	variable-refresh-rate
 }
 //
 // output "HDMI-A-1" {

@@ -5,6 +5,8 @@ include /etc/sway/config
 output DP-1 {
 	resolution 1920x1080@120HZ
 	scale 1
+	adaptive_sync on
+	allow_tearing yes
 }
 
 #### Input
@@ -28,6 +30,15 @@ input type:pointer {
 #### Styling
 
 default_border pixel 2
+
+#### Windows
+
+popup_during_fullscreen smart
+focus_on_window_activation urgent
+
+for_window [shell=".*"] inhibit_idle fullscreen
+for_window [class="steam_app_.*"] allow_tearing yes
+for_window [app_id="steam_app_.*"] allow_tearing yes
 
 #### Idle
 
