@@ -1,0 +1,12 @@
+[Unit]
+Description=Mount Backup Drive
+Wants=network-online.target
+After=network-online.target
+
+[Mount]
+What=10.0.0.169:/volume1/backup
+Where=/mnt/backup
+Type=nfs
+Options=vers=4.1,_netdev
+TimeoutSec=10
+ForceUnmount=true

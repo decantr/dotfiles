@@ -1,0 +1,9 @@
+[Unit]
+Description=Automount Backup
+
+[Automount]
+Where=/mnt/backup
+TimeoutIdleSec=10min
+
+[Install]
+WantedBy=multi-user.target
