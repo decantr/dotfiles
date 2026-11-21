@@ -1,0 +1,468 @@
+#!/bin/sh
+set -eu
+
+_info() {
+	echo ":: $(date -u "+%F %T") : $1"
+}
+
+_error() {
+	echo "!! $(date -u "+%F %T") : $1"
+	exit 1
+}
+
+_skip() {
+	echo "-- $(date -u "+%F %T") : skipped: $1"
+	exit 2
+}
+
+_unprotected() {
+	echo "!! $(date -u "+%F %T") : not protected: $1"
+	exit 3
+}
+
+redundancy=${PAR2_REDUNDANCY:-10}
+work_root=${BACKUP_WORK_DIR:-}
+script_name=$(basename "$0")
+work=
+
+usage() {
+	cat <<EOF
+usage: $script_name pack <dir> [out]               archive <dir> (.zip for a world, else .tar.zst), protect and verify it
+       $script_name protect <file>...              add .sha256 and par2 recovery data in .par2/ next to each file
+       $script_name verify <file>...               check .sha256 and par2 data
+       $script_name repair <file>...               rebuild a damaged file from par2 data
+       $script_name recompress [-d] [-n] <file>... convert old archives to .zip (worlds) or .tar.zst, protect and verify
+       $script_name <dir> [out]                    the same as pack
+
+recompress reads .zip .7z .rar .tar .tar.gz .tgz .tar.bz2 .tar.xz .txz .tar.zstd
+and keeps the original's modified date. A world (level.dat at the top of the
+content) becomes a .zip that Prism imports by drag and drop; everything else
+becomes .tar.zst. Both hold one top folder named after the archive. Launcher
+exports (.mrpack, Prism, MultiMC, Modrinth or CurseForge zips) and resource
+packs keep their format and are only protected.
+  -d  delete the original after the new archive is verified
+  -n  dry run: show what would happen to each file
+
+environment:
+  PAR2_REDUNDANCY  recovery data in percent (default 10)
+  BACKUP_WORK_DIR  where recompress extracts (default: next to each archive)
+EOF
+	exit 1
+}
+
+cleanup() {
+	[ -n "$work" ] && rm -rf -- "$work"
+	work=
+}
+
+# protection files live in a hidden .par2/ folder next to the file; older sets sit beside it
+locateProtection() {
+	file=$1
+	dir=$(cd "$(dirname "$file")" && pwd) || _error "no folder for: $file"
+	base=$(basename "$file")
+	prot="$dir/.par2"
+	if [ ! -f "$prot/$base.sha256" ] && [ -f "$dir/$base.sha256" ]; then
+		prot=$dir
+	fi
+}
+
+isProtected() {
+	locateProtection "$1"
+	[ -f "$prot/$base.sha256" ] && [ -f "$prot/$base.par2" ]
+}
+
+protectFile() {
+	file=$1
+	[ -f "$file" ] || _error "not a file: $file"
+	locateProtection "$file"
+	rm -f -- "$dir/$base.sha256" "$dir/$base.par2" "$dir/$base".vol*.par2
+	prot="$dir/.par2"
+	mkdir -p "$prot" || _error "cannot make $prot"
+	rm -f -- "$prot/$base.sha256" "$prot/$base.par2" "$prot/$base".vol*.par2
+
+	_info "checksum: $file"
+	(cd "$dir" && sha256sum -- "$base" >"$prot/$base.sha256") || _error "checksum failed: $file"
+
+	# par2 defaults to 2000 blocks, whose per-block overhead swamps small files
+	blocks=$(($(stat -c %s "$file") / 65536))
+	[ "$blocks" -lt 10 ] && blocks=10
+	[ "$blocks" -gt 2000 ] && blocks=2000
+
+	_info "par2 ${redundancy}%: $file"
+	(cd "$dir" && par2 create -qq -n1 -b"$blocks" -r"$redundancy" -B"$dir" -- "$prot/$base.par2" "$base") || _error "par2 create failed: $file"
+	for dated in "$prot/$base.sha256" "$prot/$base".*par2; do
+		touch -r "$file" -- "$dated" || _error "cannot set date on $dated"
+	done
+}
+
+verifyFile() {
+	file=$1
+	[ -f "$file" ] || _error "not a file: $file"
+	locateProtection "$file"
+
+	_info "verify: $file"
+	[ -f "$prot/$base.sha256" ] || _unprotected "missing $base.sha256 (run: $script_name protect $file)"
+	(cd "$dir" && sha256sum -c --quiet -- "$prot/$base.sha256") || _error "checksum mismatch: $file (run: $script_name repair $file)"
+
+	[ -f "$prot/$base.par2" ] || _unprotected "missing $base.par2 (run: $script_name protect $file)"
+	has_recovery=0
+	for vol in "$prot/$base".vol*.par2; do
+		[ -f "$vol" ] && has_recovery=1
+	done
+	# par2 verify passes on an intact file even when the recovery data is gone
+	[ "$has_recovery" -eq 1 ] || _unprotected "missing $base.vol*.par2 recovery data (run: $script_name protect $file)"
+	(cd "$dir" && par2 verify -qq -B"$dir" -- "$prot/$base.par2") || _error "par2 verify failed: $file"
+}
+
+verifyFiles() {
+	ok=0
+	unprotected=0
+	failed=0
+	for file in "$@"; do
+		status=0
+		(verifyFile "$file") || status=$?
+		case $status in
+		0) ok=$((ok + 1)) ;;
+		3) unprotected=$((unprotected + 1)) ;;
+		*) failed=$((failed + 1)) ;;
+		esac
+	done
+
+	_info "verify finished: $ok ok, $unprotected not protected, $failed failed"
+	[ "$unprotected" -eq 0 ] && [ "$failed" -eq 0 ]
+}
+
+repairFile() {
+	file=$1
+	locateProtection "$file"
+	_info "repair: $file"
+	(cd "$dir" && par2 repair -qq -B"$dir" -- "$prot/$base.par2") || _error "repair failed: $file"
+	(cd "$dir" && sha256sum -c --quiet -- "$prot/$base.sha256") || _error "checksum still wrong after repair: $file"
+	_info "repaired: $file (damaged copy kept as $file.1)"
+}
+
+archiveDir() {
+	[ -d "$1" ] || _error "not a directory: $1"
+	src=$(cd "$1" && pwd)
+	name=$(basename "$src")
+	default_name="$name-$(date +%F).tar.zst"
+
+	[ -f "$src/level.dat" ] && default_name="$name-$(date +%F).zip"
+
+	out=${2:-$default_name}
+	[ -d "$out" ] && out="$out/$default_name"
+	[ -e "$out" ] && _error "already exists: $out"
+
+	_info "archive: $src -> $out"
+	case $out in
+	*.zip)
+		zipFolder "$(dirname "$src")" "$name" "$out"
+		7z t -bso0 -bsp0 -- "$out" || _error "zip test failed: $out"
+		;;
+	*)
+		tar --sort=name -I "zstd -19 -T0" -cf "$out" -C "$(dirname "$src")" "$name" || _error "tar failed: $src"
+		zstd -q -t "$out" || _error "zstd test failed: $out"
+		;;
+	esac
+	protectFile "$out"
+	verifyFile "$out"
+	_info "done: $out ($(du -h "$out" | cut -f1))"
+}
+
+# launchers and Minecraft load these zips directly, so converting would break them
+keepFormatReason() {
+	listing=$(7z l -slt -ba -- "$1" 2>/dev/null | sed -n 's/^Path = //p')
+	if printf '%s\n' "$listing" | grep -qE '^([^/]+/)?(instance\.cfg|mmc-pack\.json|modrinth\.index\.json|manifest\.json)$'; then
+		echo "launcher export"
+	elif printf '%s\n' "$listing" | grep -qE '^([^/]+/)?pack\.mcmeta$'; then
+		echo "resource pack"
+	elif printf '%s\n' "$listing" | grep -qE '^(mcmod\.info|fabric\.mod\.json|quilt\.mod\.json|META-INF/(neoforge\.)?mods\.toml)$'; then
+		echo "mod file"
+	else
+		return 1
+	fi
+}
+
+protectInPlace() {
+	keep_in=$1
+	reason=$2
+	dry_run=$3
+	if isProtected "$keep_in"; then
+		_skip "$reason, already protected: $keep_in"
+	fi
+	if [ "$dry_run" -eq 1 ]; then
+		_info "would protect ($reason): $keep_in"
+		exit 4
+	fi
+
+	_info "$reason, keeping format: $keep_in"
+	7z t -bso0 -bsp0 -- "$keep_in" || _error "original is damaged: $keep_in"
+	protectFile "$keep_in"
+	verifyFile "$keep_in"
+	_info "done: protected $keep_in"
+	exit 4
+}
+
+archiveListing() {
+	if [ "$2" = tar ]; then
+		tar -tf "$1"
+	else
+		7z l -slt -ba -- "$1" | sed -n 's/^Path = //p'
+	fi
+}
+
+# a world when the shallowest level.dat sits at the content root, so instances and servers with saves inside stay tar
+isWorldListing() {
+	awk '
+		{ sub(/^\.\//, ""); sub(/\/$/, ""); if ($0 == "") next; paths[++count] = $0 }
+		$0 == "level.dat" || $0 ~ /\/level\.dat$/ {
+			depth = split($0, parts, "/")
+			if (!found || depth < best_depth) {
+				best = $0
+				sub(/\/?level\.dat$/, "", best)
+				best_depth = depth
+				found = 1
+			}
+		}
+		END {
+			if (!found) exit 1
+			if (best == "") exit 0
+			for (i = 1; i <= count; i++) {
+				path = paths[i]
+				if (path == best || index(path, best "/") == 1 || index(best "/", path "/") == 1) continue
+				exit 1
+			}
+			exit 0
+		}
+	'
+}
+
+zipFolder() {
+	parent=$1
+	folder=$2
+	zip_out=$3
+	zip_abs="$(cd "$(dirname "$zip_out")" && pwd)/$(basename "$zip_out")"
+	(cd "$parent" && 7z a -tzip -mx=5 -mmt=on -bso0 -bsp0 -- "$zip_abs" "$folder") || _error "zip failed: $parent/$folder"
+}
+
+contentRoot() {
+	dir=$1
+	while [ "$(ls -A "$dir" | wc -l)" -eq 1 ]; do
+		only=$(ls -A "$dir")
+		if [ ! -d "$dir/$only" ] || [ -L "$dir/$only" ]; then
+			break
+		fi
+		dir="$dir/$only"
+	done
+	printf '%s\n' "$dir"
+}
+
+recompressFile() {
+	archive_in=$1
+	delete_original=$2
+	dry_run=$3
+	[ -f "$archive_in" ] || _error "not a file: $archive_in"
+	lower=$(printf '%s' "$archive_in" | tr '[:upper:]' '[:lower:]')
+
+	case $lower in
+	*.tar.zst)
+		archiveListing "$archive_in" tar | isWorldListing || _skip "already .tar.zst (use: $script_name protect $archive_in)"
+		kind=tar
+		stem=${archive_in%.*}
+		stem=${stem%.*}
+		;;
+	*.tar.gz | *.tar.bz2 | *.tar.xz | *.tar.lzma | *.tar.zstd)
+		kind=tar
+		stem=${archive_in%.*}
+		stem=${stem%.*}
+		;;
+	*.tgz | *.tbz2 | *.txz | *.tar)
+		kind=tar
+		stem=${archive_in%.*}
+		;;
+	*.mrpack)
+		protectInPlace "$archive_in" "launcher export" "$dry_run"
+		;;
+	*.zip | *.7z | *.rar)
+		kind=7z
+		stem=${archive_in%.*}
+		;;
+	*)
+		_skip "unsupported type: $archive_in"
+		;;
+	esac
+
+	case $lower in
+	*.zip)
+		if reason=$(keepFormatReason "$archive_in"); then
+			protectInPlace "$archive_in" "$reason" "$dry_run"
+		fi
+		;;
+	esac
+
+	top=$(basename "$stem")
+	if archiveListing "$archive_in" "$kind" | isWorldListing; then
+		format=zip
+		out="$stem.zip"
+		if [ "$out" = "$archive_in" ]; then
+			if [ "$(archiveListing "$archive_in" 7z | cut -d/ -f1 | sort -u)" = "$top" ]; then
+				protectInPlace "$archive_in" "world zip" "$dry_run"
+			fi
+			# same name as the original: the rebuilt zip replaces it once verified
+			delete_original=0
+			replace_original=1
+		fi
+	else
+		format=tar.zst
+		out="$stem.tar.zst"
+	fi
+	[ "${replace_original:-0}" -eq 1 ] || [ ! -e "$out" ] || _skip "output already exists: $out"
+	if [ "$dry_run" -eq 1 ]; then
+		_info "would convert: $archive_in -> $(basename "$out")"
+		exit 0
+	fi
+
+	extract="$work/extract"
+	partial="$work/new.$format"
+	mkdir "$extract" || _error "cannot create $extract"
+
+	_info "test: $archive_in"
+	if [ "$kind" = tar ]; then
+		tar -tf "$archive_in" >/dev/null || _error "original is damaged: $archive_in"
+	else
+		7z t -bso0 -bsp0 -- "$archive_in" || _error "original is damaged: $archive_in"
+	fi
+
+	_info "extract: $archive_in"
+	if [ "$kind" = tar ]; then
+		tar -xf "$archive_in" -C "$extract" || _error "extract failed: $archive_in"
+	else
+		7z x -bso0 -bsp0 -o"$extract" -- "$archive_in" || _error "extract failed: $archive_in"
+	fi
+	[ -n "$(ls -A "$extract")" ] || _error "archive is empty: $archive_in"
+
+	stage="$work/stage"
+	mkdir "$stage" || _error "cannot create $stage"
+	# one top folder named after the archive, so a save extracts straight into saves/ without clashing
+	root=$(contentRoot "$extract")
+	if [ "$root" = "$extract" ]; then
+		_info "layout: loose files, now in $top/"
+	elif [ "${root#"$extract"/}" != "$top" ]; then
+		_info "layout: ${root#"$extract"/}/ is now $top/"
+	fi
+	mv -- "$root" "$stage/$top" || _error "cannot stage $root"
+
+	touch -r "$archive_in" -- "$stage/$top" || _error "cannot set date on $stage/$top"
+	_info "compress: $out"
+	if [ "$format" = zip ]; then
+		zipFolder "$stage" "$top" "$partial"
+		check="$work/check"
+		mkdir "$check" || _error "cannot create $check"
+		_info "compare: new archive against extracted files"
+		7z x -bso0 -bsp0 -o"$check" -- "$partial" || _error "new archive does not extract: $archive_in"
+		diff -r -- "$stage/$top" "$check/$top" >/dev/null || _error "new archive does not match: $archive_in"
+		rm -rf -- "$check"
+	else
+		tar --sort=name -I "zstd -19 -T0" -cf "$partial" -C "$stage" "$top" || _error "compress failed: $archive_in"
+		_info "compare: new archive against extracted files"
+		tar -I zstd -df "$partial" -C "$stage" || _error "new archive does not match: $archive_in"
+	fi
+
+	if [ "${replace_original:-0}" -eq 1 ]; then
+		touch -r "$archive_in" -- "$partial" || _error "cannot set date on $partial"
+		_info "replace: $archive_in (rebuilt with one top folder)"
+	fi
+	mv -- "$partial" "$out" || _error "cannot move to $out"
+	touch -r "$archive_in" -- "$out" || _error "cannot set date on $out"
+	protectFile "$out"
+	verifyFile "$out"
+
+	_info "done: $(du -h "$archive_in" | cut -f1) -> $(du -h "$out" | cut -f1) : $out"
+	if [ "$delete_original" -eq 1 ]; then
+		rm -- "$archive_in" || _error "cannot delete $archive_in"
+		_info "deleted original: $archive_in"
+	fi
+}
+
+recompressFiles() {
+	delete_original=0
+	dry_run=0
+	OPTIND=1
+	while getopts dn opt; do
+		case $opt in
+		d) delete_original=1 ;;
+		n) dry_run=1 ;;
+		*) usage ;;
+		esac
+	done
+	shift $((OPTIND - 1))
+	[ $# -ge 1 ] || usage
+	command -v 7z >/dev/null || _error "7z not found"
+	if [ -n "$work_root" ]; then
+		[ -d "$work_root" ] || _error "BACKUP_WORK_DIR is not a directory: $work_root"
+	fi
+
+	trap cleanup EXIT
+	trap 'exit 130' INT TERM
+
+	converted=0
+	protected=0
+	skipped=0
+	failed=0
+	for file in "$@"; do
+		if [ "$dry_run" -eq 0 ]; then
+			work=$(mktemp -d "${work_root:-$(dirname "$file")}/.recompress.XXXXXX") || _error "cannot create work dir for $file"
+		fi
+		status=0
+		(recompressFile "$file" "$delete_original" "$dry_run") || status=$?
+		case $status in
+		0) converted=$((converted + 1)) ;;
+		2) skipped=$((skipped + 1)) ;;
+		4) protected=$((protected + 1)) ;;
+		*) failed=$((failed + 1)) ;;
+		esac
+		cleanup
+	done
+
+	if [ "$dry_run" -eq 1 ]; then
+		_info "dry run: $converted to convert, $protected to protect, $skipped skipped, $failed failed"
+	else
+		_info "finished: $converted converted, $protected protected, $skipped skipped, $failed failed"
+	fi
+	[ "$failed" -eq 0 ]
+}
+
+command -v par2 >/dev/null || _error "par2 not found (pacman -S par2cmdline)"
+[ $# -ge 1 ] || usage
+
+case $1 in
+-h | --help)
+	usage
+	;;
+recompress)
+	shift
+	recompressFiles "$@"
+	;;
+verify)
+	shift
+	[ $# -ge 1 ] || usage
+	verifyFiles "$@"
+	;;
+pack)
+	shift
+	[ $# -ge 1 ] && [ $# -le 2 ] || usage
+	archiveDir "$1" "${2:-}"
+	;;
+protect | repair)
+	action=$1
+	shift
+	[ $# -ge 1 ] || usage
+	for file in "$@"; do
+		"${action}File" "$file"
+	done
+	;;
+*)
+	[ $# -le 2 ] || usage
+	archiveDir "$1" "${2:-}"
+	;;
+esac
