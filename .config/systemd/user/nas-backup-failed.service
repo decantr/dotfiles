@@ -1,0 +1,6 @@
+[Unit]
+Description=Notify nas backup fail
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send -u critical "NAS backup failed" "journalctl --user -u nas-backup"

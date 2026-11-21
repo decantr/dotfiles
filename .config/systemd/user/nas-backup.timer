@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily backup hdd to nas
+
+[Timer]
+# if machine is off, it will run after login + 15m
+OnStartupSec=15min
+OnUnitActiveSec=1d
+
+[Install]
+WantedBy=timers.target

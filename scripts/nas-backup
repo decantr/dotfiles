@@ -1,0 +1,106 @@
+#!/bin/sh
+# usage: nas-backup [-n]
+
+set -eu
+
+source_root=/mnt/hdd1
+source_uuid=e53cff69-15ef-46f1-97ea-b3b873bfe5ac
+snapshot_root=/mnt/hdd1/.snapshots
+keep_snapshots=2
+
+_info() {
+	echo ":: $(date -u "+%F %T") : $1"
+}
+
+_error() {
+	echo "!! $(date -u "+%F %T") : $1"
+	exit 1
+}
+
+usage() {
+	echo "usage: nas-backup [-n]"
+	echo "  -n  dry run: list what would be copied, take no snapshots"
+	exit 1
+}
+
+requireCommands() {
+	for cmd in "$@"; do
+		command -v "$cmd" >/dev/null || _error "$cmd is required but not installed"
+	done
+}
+
+checkSource() {
+	[ "$(findmnt -no UUID -M "$source_root")" = "$source_uuid" ] || _error "$source_root is not the hdd1 btrfs drive"
+}
+
+checkDestination() {
+	mount_point=$(dirname "$1")
+
+	# touching the path triggers the automount
+	ls "$mount_point" >/dev/null 2>&1 || _error "$mount_point is not reachable"
+	findmnt -no FSTYPE -M "$mount_point" | grep -qx 'nfs4\?' || _error "$mount_point is not mounted from the nas"
+}
+
+pruneSnapshots() {
+	snapshot_dir="$snapshot_root/$1"
+	count=$(ls -1 "$snapshot_dir" | wc -l)
+
+	ls -1 "$snapshot_dir" | sort | awk -v drop=$((count - keep_snapshots)) 'NR <= drop' | while IFS= read -r old; do
+		# a read-only snapshot cannot be deleted without root until the flag is cleared
+		btrfs property set -ts "$snapshot_dir/$old" ro false
+		btrfs subvolume delete "$snapshot_dir/$old" >/dev/null
+		_info "removed snapshot $1/$old"
+	done
+}
+
+backupSubvolume() {
+	name=$1
+	destination=$2
+	shift 2
+
+	# a subvolume root is always inode 256; btrfs subvolume show needs root
+	[ "$(stat -c %i "$source_root/$name" 2>/dev/null)" = 256 ] || _error "$source_root/$name is not a subvolume"
+	checkDestination "$destination"
+
+	if [ -n "$dry_run" ]; then
+		source_dir="$source_root/$name"
+	else
+		source_dir="$snapshot_root/$name/$(date "+%Y%m%d-%H%M%S")"
+		mkdir -p "$snapshot_root/$name"
+		btrfs subvolume snapshot -r "$source_root/$name" "$source_dir" >/dev/null
+	fi
+
+	_info "backing up $name to $destination"
+
+	# no --delete: other machines also write to the nas
+	rsync -rlt --update --itemize-changes --stats $dry_run \
+		--exclude='@eaDir' --exclude='#recycle' --exclude='#snapshot' \
+		"$@" "$source_dir/" "$destination/"
+
+	[ -n "$dry_run" ] || pruneSnapshots "$name"
+}
+
+dry_run=""
+while getopts n opt; do
+	case $opt in
+	n) dry_run="--dry-run" ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 0 ] || usage
+
+requireCommands rsync btrfs findmnt flock
+
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/nas-backup.lock"
+flock -n 9 || _error "another nas-backup run is in progress"
+
+checkSource
+
+# skip git repo
+backupSubvolume games /mnt/backup/games \
+	--exclude='/Minecraft/.git'
+backupSubvolume videos /mnt/backup/videos
+backupSubvolume emulation /mnt/bulk/emulation
+
+_info "done"

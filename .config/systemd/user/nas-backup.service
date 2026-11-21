@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up hdd to the nas
+OnFailure=nas-backup-failed.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/src/dotfiles/scripts/nas-backup
+Nice=10
+IOSchedulingClass=idle
