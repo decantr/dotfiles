@@ -718,12 +718,11 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- ============================================================
 -- FILE PICKER & EXPLORER
 -- ============================================================
--- Three interchangeable profiles behind one switch, all bound to the same keys.
--- Choose with `NVIM_UI=builtin ./run.sh`, `:UiProfile mini`, or the default below.
+-- Two interchangeable profiles behind one switch, all bound to the same keys.
+-- Choose with `NVIM_UI=builtin ./run.sh`, `:UiProfile builtin`, or the default below.
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
---   mini       mini.pick + mini.files                    2 plugins, pure lua
 --   telescope  telescope + neo-tree                      6 plugins + make
 
 local ui_profile = vim.env.NVIM_UI or "telescope"
@@ -1146,79 +1145,6 @@ profiles.builtin = function()
 	}
 end
 
-profiles.mini = function()
-	vim.pack.add({ gh("nvim-mini/mini.pick"), gh("nvim-mini/mini.files") })
-
-	local picker = require("mini.pick")
-	local files = require("mini.files")
-	picker.setup({
-		mappings = {
-			mark = "<Tab>",
-			mark_all = "<C-x>",
-			-- <Tab> is mini's own toggle_preview; move it aside or the two collide.
-			toggle_preview = "<C-y>",
-			-- mini moves the caret one step at a time, so jump by feeding N steps.
-			caret_start = {
-				char = "<C-a>",
-				func = function()
-					local steps = picker.get_picker_state().caret - 1
-					if steps > 0 then
-						vim.api.nvim_input(string.rep("<Left>", steps))
-					end
-				end,
-			},
-			caret_end = {
-				char = "<C-e>",
-				func = function()
-					local steps = #picker.get_picker_query() - picker.get_picker_state().caret + 1
-					if steps > 0 then
-						vim.api.nvim_input(string.rep("<Right>", steps))
-					end
-				end,
-			},
-			-- Replaces choose_marked's <M-CR>: macOS terminals eat Alt chords.
-			to_quickfix = {
-				char = "<C-q>",
-				func = function()
-					local matches = picker.get_picker_matches() or {}
-					local items = matches.marked
-					if not items or #items == 0 then
-						items = matches.current and { matches.current } or {}
-					end
-					if #items == 0 then
-						return
-					end
-					picker.default_choose_marked(items)
-					return true
-				end,
-			},
-		},
-	})
-	files.setup({ windows = { preview = true } })
-	vim.ui.select = picker.ui_select
-
-	return {
-		files = picker.builtin.files,
-		buffers = picker.builtin.buffers,
-		grep = picker.builtin.grep_live,
-		oldfiles = function()
-			picker.start({ source = { items = listOldfiles(), name = "Old files" } })
-		end,
-		git = function(all)
-			picker.start({ source = { items = listGitFiles(all), name = gitTitle(all) } })
-		end,
-		explorer = function()
-			if not files.close() then
-				files.open(vim.uv.cwd())
-			end
-		end,
-		reveal = function()
-			-- Given a file, mini.files opens its directory with the cursor on it.
-			files.open(currentFile() or vim.uv.cwd())
-		end,
-	}
-end
-
 profiles.telescope = function()
 	vim.pack.add({
 		gh("nvim-lua/plenary.nvim"),
@@ -1252,7 +1178,7 @@ profiles.telescope = function()
 	local shared = {
 		["<C-q>"] = sendToQuickfix,
 		["<C-x>"] = t_actions.select_all,
-		-- <C-x> was the horizontal split; move it to match mini.
+		-- <C-x> was the horizontal split; it marks all here, as in the builtin picker.
 		["<C-s>"] = t_actions.select_horizontal,
 		["<C-a>"] = feedKey("<Home>"),
 		["<C-e>"] = feedKey("<End>"),
