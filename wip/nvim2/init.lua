@@ -1317,12 +1317,33 @@ profiles.telescope = function()
 		filesystem = { window = { mappings = { ["\\"] = "close_window" } } },
 	})
 
+	-- Telescope wipes the prompt buffer on close, so read the query on BufLeave.
+	local function rememberQuery(picker_fn)
+		local last_query = ""
+		return function()
+			picker_fn({
+				default_text = last_query,
+				attach_mappings = function(prompt_bufnr)
+					vim.api.nvim_create_autocmd("BufLeave", {
+						buffer = prompt_bufnr,
+						once = true,
+						callback = function()
+							local line = vim.api.nvim_buf_get_lines(prompt_bufnr, 0, 1, false)[1] or ""
+							last_query = line:sub(#vim.fn.prompt_getprompt(prompt_bufnr) + 1)
+						end,
+					})
+					return true
+				end,
+			})
+		end
+	end
+
 	local builtin = require("telescope.builtin")
 	local telescope_conf = require("telescope.config").values
 	return {
-		files = builtin.find_files,
+		files = rememberQuery(builtin.find_files),
 		buffers = builtin.buffers,
-		grep = builtin.live_grep,
+		grep = rememberQuery(builtin.live_grep),
 		oldfiles = builtin.oldfiles,
 		-- telescope's git_status binds <Tab> to stage/unstage, which would collide
 		-- with marking, so build a plain picker over the same list.
