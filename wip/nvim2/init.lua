@@ -107,6 +107,8 @@ end
 local function fillTermGaps()
 	-- 0 and 15 are the terminal's own background and foreground, so a panel needs one of the mid greys
 	local panel = vim.o.background == "light" and 7 or 8
+	-- Floats sit beside Pmenu, so they take the mid grey it leaves free.
+	local float_panel = panel == 8 and 7 or 8
 
 	-- default leaves these two cterm-less, so with termguicolors off they render as plain body text
 	vim.api.nvim_set_hl(0, "Whitespace", { ctermfg = 8 })
@@ -115,10 +117,13 @@ local function fillTermGaps()
 	vim.api.nvim_set_hl(0, "Visual", { cterm = { reverse = true } })
 
 	-- default inverts Pmenu and colours the float groups in gui only, so popups invert or vanish
-	for _, group in ipairs({ "Pmenu", "PmenuSbar", "NormalFloat", "FloatBorder" }) do
+	for _, group in ipairs({ "Pmenu", "PmenuSbar" }) do
 		vim.api.nvim_set_hl(0, group, { ctermfg = 0, ctermbg = panel })
 	end
-	vim.api.nvim_set_hl(0, "FloatTitle", { ctermfg = 0, ctermbg = panel, cterm = { bold = true } })
+	for _, group in ipairs({ "NormalFloat", "FloatBorder" }) do
+		vim.api.nvim_set_hl(0, group, { ctermfg = 0, ctermbg = float_panel })
+	end
+	vim.api.nvim_set_hl(0, "FloatTitle", { ctermfg = 0, ctermbg = float_panel, cterm = { bold = true } })
 	vim.api.nvim_set_hl(0, "PmenuSel", { ctermfg = 0, ctermbg = 15, cterm = { bold = true } })
 	vim.api.nvim_set_hl(0, "PmenuThumb", { ctermbg = 15 })
 end
