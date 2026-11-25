@@ -718,13 +718,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- ============================================================
 -- FILE PICKER & EXPLORER
 -- ============================================================
--- Four interchangeable profiles behind one switch, all bound to the same keys.
--- Choose with `NVIM_UI=fzf ./run.sh`, `:UiProfile mini`, or the default below.
+-- Three interchangeable profiles behind one switch, all bound to the same keys.
+-- Choose with `NVIM_UI=builtin ./run.sh`, `:UiProfile mini`, or the default below.
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
 --   mini       mini.pick + mini.files                    2 plugins, pure lua
---   fzf        fzf-lua + oil.nvim                        2 plugins + fzf binary
 --   telescope  telescope + neo-tree                      6 plugins + make
 
 local ui_profile = vim.env.NVIM_UI or "telescope"
@@ -1220,55 +1219,6 @@ profiles.mini = function()
 	}
 end
 
-profiles.fzf = function()
-	vim.pack.add({ gh("ibhagwan/fzf-lua"), gh("stevearc/oil.nvim") })
-
-	local fzf = require("fzf-lua")
-
-	-- setup() replaces these tables rather than merging, so extend the defaults
-	-- by hand. fzf binds <Tab>/<S-Tab> itself whenever --multi is on.
-	local fzf_defaults = require("fzf-lua.defaults").defaults
-	fzf.setup({
-		"default",
-		-- fzf's own ctrl-a/ctrl-e are beginning/end-of-line; leave them alone.
-		keymap = {
-			fzf = vim.tbl_extend("force", fzf_defaults.keymap.fzf, { ["ctrl-x"] = "select-all" }),
-		},
-		actions = {
-			files = vim.tbl_extend("force", fzf_defaults.actions.files, {
-				["ctrl-q"] = require("fzf-lua.actions").file_sel_to_qf,
-			}),
-		},
-	})
-	fzf.register_ui_select()
-	require("oil").setup({ view_options = { show_hidden = true } })
-
-	return {
-		files = fzf.files,
-		buffers = fzf.buffers,
-		grep = fzf.live_grep,
-		oldfiles = fzf.oldfiles,
-		-- fzf's own git_status binds ctrl-x to `git reset`, which would collide
-		-- with mark-all, so drive a plain list through the file actions instead.
-		git = function(all)
-			fzf.fzf_exec(listGitFiles(all), {
-				prompt = gitTitle(all) .. "> ",
-				actions = fzf.config.globals.actions.files,
-				previewer = "builtin",
-				-- fzf_exec is single-select unless asked otherwise.
-				fzf_opts = { ["--multi"] = true },
-			})
-		end,
-		explorer = function()
-			-- oil defaults to the current file's directory; the others start at cwd.
-			require("oil").open(vim.uv.cwd())
-		end,
-		reveal = function()
-			require("oil").open_float(currentDir())
-		end,
-	}
-end
-
 profiles.telescope = function()
 	vim.pack.add({
 		gh("nvim-lua/plenary.nvim"),
@@ -1302,7 +1252,7 @@ profiles.telescope = function()
 	local shared = {
 		["<C-q>"] = sendToQuickfix,
 		["<C-x>"] = t_actions.select_all,
-		-- <C-x> was the horizontal split; move it to match mini and fzf.
+		-- <C-x> was the horizontal split; move it to match mini.
 		["<C-s>"] = t_actions.select_horizontal,
 		["<C-a>"] = feedKey("<Home>"),
 		["<C-e>"] = feedKey("<End>"),
