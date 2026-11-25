@@ -22,8 +22,10 @@ vim.o.breakindent = true
 vim.o.linebreak = true
 vim.o.showmode = false
 vim.o.laststatus = 3
-vim.o.winborder = "rounded"
+vim.o.winborder = "single"
 vim.o.pumheight = 12
+-- Long LSP signatures widen the menu until the info float only fits on the far side, wrapped narrow.
+vim.o.pummaxwidth = 60
 vim.o.mouse = "a"
 vim.o.confirm = true
 vim.o.undofile = true
@@ -426,7 +428,7 @@ vim.diagnostic.config({
 	update_in_insert = false,
 	underline = { severity = { min = vim.diagnostic.severity.WARN } },
 	virtual_text = { current_line = false, spacing = 2, format = diagnosticHeading },
-	float = { border = "rounded", source = "if_many", max_width = 80 },
+	float = { source = "if_many", max_width = 80 },
 	jump = {
 		on_jump = function(_, bufnr)
 			vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
@@ -903,7 +905,6 @@ local function pick(title, items, on_choice)
 		row = math.floor((vim.o.lines - height) / 2),
 		col = math.floor((vim.o.columns - width) / 2),
 		style = "minimal",
-		border = "rounded",
 		title = title,
 	}
 
@@ -1183,9 +1184,21 @@ profiles.telescope = function()
 		["<C-a>"] = feedKey("<Home>"),
 		["<C-e>"] = feedKey("<End>"),
 	}
+	local square = { "─", "│", "─", "│", "┌", "┐", "┘", "└" }
 	telescope.setup({
-		defaults = { mappings = { i = shared, n = shared } },
-		extensions = { ["ui-select"] = { require("telescope.themes").get_dropdown() } },
+		defaults = { mappings = { i = shared, n = shared }, borderchars = square },
+		extensions = {
+			["ui-select"] = {
+				-- The dropdown joins prompt and results with tees, so it needs its own set.
+				require("telescope.themes").get_dropdown({
+					borderchars = {
+						prompt = { "─", "│", " ", "│", "┌", "┐", "│", "│" },
+						results = { "─", "│", "─", "│", "├", "┤", "┘", "└" },
+						preview = square,
+					},
+				}),
+			},
+		},
 	})
 	pcall(telescope.load_extension, "fzf")
 	pcall(telescope.load_extension, "ui-select")
