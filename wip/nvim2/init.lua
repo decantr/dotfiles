@@ -1295,7 +1295,14 @@ local function showKeymaps()
 	end)
 end
 
-map("n", "<leader>?", showKeymaps, { desc = "help: keymap cheatsheet" })
+map("n", "<leader>?", function()
+	local ok, builtin = pcall(require, "telescope.builtin")
+	if ok then
+		builtin.keymaps({ show_plug = false })
+	else
+		showKeymaps()
+	end
+end, { desc = "help: keymap cheatsheet" })
 
 -- ============================================================
 -- TREESITTER
