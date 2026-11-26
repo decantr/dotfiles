@@ -1189,9 +1189,14 @@ profiles.telescope = function()
 		["<C-a>"] = feedKey("<Home>"),
 		["<C-e>"] = feedKey("<End>"),
 	}
+	local insert = vim.tbl_extend("force", shared, {
+		["<C-c>"] = function(bufnr)
+			action_state.get_current_picker(bufnr):reset_prompt()
+		end,
+	})
 	local square = { "─", "│", "─", "│", "┌", "┐", "┘", "└" }
 	telescope.setup({
-		defaults = { mappings = { i = shared, n = shared }, borderchars = square },
+		defaults = { mappings = { i = insert, n = shared }, borderchars = square },
 		extensions = {
 			["ui-select"] = {
 				-- The dropdown joins prompt and results with tees, so it needs its own set.
