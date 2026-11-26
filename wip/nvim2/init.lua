@@ -135,19 +135,19 @@ function _G.statusDiagnostics()
 	return table.concat(parts, " ")
 end
 
--- Buffer value first, so a file from another repo is reported correctly;
+-- Set by gitsigns. Buffer value first, so a file from another repo is reported correctly;
 -- the cwd value keeps netrw, help and empty buffers from going blank.
 function _G.statusGit()
 	local parts = {}
-	local branch = vim.b.git_branch or vim.g.git_branch
-	if branch then
+	local branch = vim.b.gitsigns_head or vim.g.gitsigns_head
+	if branch and branch ~= "" then
 		table.insert(parts, "@" .. branch)
 	end
 
-	local diff = vim.b.git_diff
+	local diff = vim.b.gitsigns_status_dict
 	if diff then
 		for _, item in ipairs({ { "+", diff.added }, { "~", diff.changed }, { "-", diff.removed } }) do
-			if item[2] > 0 then
+			if (item[2] or 0) > 0 then
 				table.insert(parts, item[1] .. item[2])
 			end
 		end
@@ -258,138 +258,6 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 			return
 		end
 		vim.fn.mkdir(vim.fs.dirname(ev.match), "p")
-	end,
-})
-
--- Async so a slow repo never blocks entering a buffer.
-local function readBranch(dir, apply)
-	vim.system({ "git", "-C", dir, "branch", "--show-current" }, { text = true }, function(res)
-		local branch = vim.trim(res.stdout or "")
-		vim.schedule(function()
-			apply((res.code == 0 and branch ~= "") and branch or nil)
-			vim.cmd.redrawstatus()
-		end)
-	end)
-end
-
-local function updateBranch(buf)
-	readBranch(vim.uv.cwd(), function(branch)
-		vim.g.git_branch = branch
-	end)
-
-	local name = vim.api.nvim_buf_get_name(buf)
-	if name == "" or vim.bo[buf].buftype ~= "" or vim.uv.fs_stat(name) == nil then
-		return
-	end
-	readBranch(vim.fs.dirname(name), function(branch)
-		if vim.api.nvim_buf_is_valid(buf) then
-			vim.b[buf].git_branch = branch
-		end
-	end)
-end
-local git_ns = vim.api.nvim_create_namespace("cfg.git")
-
--- Diff against HEAD, not the index, so staging a change does not blank the gutter.
--- Signs are only stale between an edit and the next write, because git reads the
--- file from disk. `:help @@` hunk header:
---   @@ -old_start,old_count +new_start,new_count @@
-local function applyGitSigns(buf, signs, counts)
-	vim.schedule(function()
-		if not vim.api.nvim_buf_is_valid(buf) then
-			return
-		end
-		vim.api.nvim_buf_clear_namespace(buf, git_ns, 0, -1)
-		vim.b[buf].git_diff = counts
-		vim.cmd.redrawstatus()
-
-		local last = vim.api.nvim_buf_line_count(buf)
-		for _, sign in ipairs(signs or {}) do
-			if sign[1] <= last then
-				vim.api.nvim_buf_set_extmark(buf, git_ns, sign[1] - 1, 0, {
-					sign_text = sign[2],
-					sign_hl_group = sign[3],
-				})
-			end
-		end
-	end)
-end
-
--- git knows nothing about an untracked file, so treat every line as new.
-local function markUntracked(buf)
-	vim.schedule(function()
-		if not vim.api.nvim_buf_is_valid(buf) then
-			return
-		end
-		local signs = {}
-		for lnum = 1, vim.api.nvim_buf_line_count(buf) do
-			table.insert(signs, { lnum, "+", "Added" })
-		end
-		applyGitSigns(buf, signs, { added = #signs, changed = 0, removed = 0 })
-	end)
-end
-
-local function updateGitSigns(buf)
-	local name = vim.api.nvim_buf_get_name(buf)
-	if name == "" or vim.bo[buf].buftype ~= "" or vim.uv.fs_stat(name) == nil then
-		return
-	end
-
-	local dir = vim.fs.dirname(name)
-	local cmd = { "git", "-C", dir, "--no-pager", "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0", "--", name }
-	vim.system(cmd, { text = true }, function(res)
-		if res.code ~= 0 then
-			return applyGitSigns(buf, {}, nil)
-		end
-
-		local stdout = res.stdout or ""
-		if vim.trim(stdout) == "" then
-			-- Either the file matches HEAD or git has never seen it; only one of
-			-- those deserves signs, so ask before clearing.
-			vim.system({ "git", "-C", dir, "ls-files", "--error-unmatch", "--", name }, { text = true }, function(tracked)
-				if tracked.code == 0 then
-					applyGitSigns(buf, {}, { added = 0, changed = 0, removed = 0 })
-				else
-					markUntracked(buf)
-				end
-			end)
-			return
-		end
-
-		local signs = {}
-		local counts = { added = 0, changed = 0, removed = 0 }
-		for _, line in ipairs(vim.split(stdout, "\n", { trimempty = true })) do
-			local old_count, new_start, new_count = line:match("^@@ %-%d+,?(%d*) %+(%d+),?(%d*) @@")
-			if new_start then
-				old_count = tonumber(old_count) or 1
-				new_start = tonumber(new_start)
-				new_count = tonumber(new_count) or 1
-
-				if new_count == 0 then
-					counts.removed = counts.removed + old_count
-					table.insert(signs, { math.max(new_start, 1), "_", "Removed" })
-				else
-					local added = old_count == 0
-					if added then
-						counts.added = counts.added + new_count
-					else
-						counts.changed = counts.changed + new_count
-					end
-					for lnum = new_start, new_start + new_count - 1 do
-						table.insert(signs, { lnum, added and "+" or "~", added and "Added" or "Changed" })
-					end
-				end
-			end
-		end
-
-		applyGitSigns(buf, signs, counts)
-	end)
-end
-
-vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "FocusGained" }, {
-	group = augroup("git"),
-	callback = function(ev)
-		updateBranch(ev.buf)
-		updateGitSigns(ev.buf)
 	end,
 })
 
@@ -705,7 +573,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
---   telescope  telescope + neo-tree                      6 plugins + make
+--   telescope  telescope + neo-tree + gitsigns           7 plugins + make
 
 local ui_profile = vim.env.NVIM_UI or "telescope"
 
@@ -789,54 +657,6 @@ local function listGitFiles(include_untracked)
 		end
 	end
 	return out
-end
-
--- One entry per hunk of `git diff HEAD`, formatted as 'path:lnum  mark text' so
--- the query matches a file name, a line number or the changed line itself.
--- Untracked files have no diff, so they never show up here.
-local function listHunks(file)
-	local root = gitRoot()
-	if not root then
-		return {}
-	end
-
-	local cmd = { "git", "-C", root, "--no-pager", "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0" }
-	if file then
-		vim.list_extend(cmd, { "--", file })
-	end
-	local res = vim.system(cmd, { text = true }):wait()
-
-	local out, path, hunk = {}, nil, nil
-	for _, line in ipairs(vim.split(res.stdout or "", "\n", { trimempty = true })) do
-		if vim.startswith(line, "+++ ") then
-			-- A deleted file reads '+++ /dev/null': no path, so no line to jump to.
-			local file = line:match('^%+%+%+ "?b/(.-)"?$')
-			path, hunk = file and vim.fn.fnamemodify(vim.fs.joinpath(root, file), ":.") or nil, nil
-		elseif vim.startswith(line, "@@") then
-			hunk = nil
-			local old_count, new_start, new_count = line:match("^@@ %-%d+,?(%d*) %+(%d+),?(%d*) @@")
-			if path and new_start then
-				old_count = tonumber(old_count) or 1
-				new_count = tonumber(new_count) or 1
-				local mark = "~"
-				if new_count == 0 then
-					mark = "_"
-				elseif old_count == 0 then
-					mark = "+"
-				end
-				hunk = { path = path, lnum = math.max(tonumber(new_start), 1), mark = mark, text = "" }
-				table.insert(out, hunk)
-			end
-		elseif hunk and hunk.text == "" and line:match("^[+-]") then
-			hunk.text = vim.trim(line:sub(2))
-		end
-	end
-
-	local items = {}
-	for _, h in ipairs(out) do
-		table.insert(items, ("%s:%d  %s %s"):format(h.path, h.lnum, h.mark, h.text))
-	end
-	return items
 end
 
 -- The explorer should start where the file you are looking at lives, so every
@@ -1049,24 +869,6 @@ local function pick(title, items, on_choice)
 	end
 end
 
-local function pickHunks(all)
-	local file
-	if not all then
-		file = currentFile()
-		if not file then
-			vim.notify("no file in this buffer", vim.log.levels.WARN)
-			return
-		end
-	end
-
-	pick(all and "Hunks" or "Hunks: " .. vim.fn.fnamemodify(file, ":t"), listHunks(file), function(item)
-		local path, lnum = item:match("^(.-):(%d+)  ")
-		if path then
-			editFile(path, tonumber(lnum))
-		end
-	end)
-end
-
 -- telescope-fzf-native ships C that has to be compiled after install.
 vim.api.nvim_create_autocmd("PackChanged", {
 	group = augroup("pack"),
@@ -1134,6 +936,7 @@ profiles.telescope = function()
 		gh("nvim-telescope/telescope-ui-select.nvim"),
 		gh("nvim-telescope/telescope-fzf-native.nvim"),
 		gh("nvim-neo-tree/neo-tree.nvim"),
+		gh("lewis6991/gitsigns.nvim"),
 	})
 
 	local telescope = require("telescope")
@@ -1212,6 +1015,54 @@ profiles.telescope = function()
 		end
 	end
 
+	local gitsigns = require("gitsigns")
+	local hunk_signs = {
+		add = { text = "+" },
+		change = { text = "~" },
+		delete = { text = "_" },
+		topdelete = { text = "‾" },
+		changedelete = { text = "~" },
+		untracked = { text = "+" },
+	}
+	gitsigns.setup({
+		signs = hunk_signs,
+		signs_staged = hunk_signs,
+		attach_to_untracked = true,
+		on_attach = function(bufnr)
+			local function bufMap(mode, lhs, rhs, desc)
+				map(mode, lhs, rhs, { buffer = bufnr, desc = desc })
+			end
+
+			-- Diff mode keeps its own ]c and [c.
+			bufMap("n", "]c", function()
+				if vim.wo.diff then
+					vim.cmd.normal({ "]c", bang = true })
+				else
+					gitsigns.nav_hunk("next")
+				end
+			end, "git: next hunk")
+			bufMap("n", "[c", function()
+				if vim.wo.diff then
+					vim.cmd.normal({ "[c", bang = true })
+				else
+					gitsigns.nav_hunk("prev")
+				end
+			end, "git: previous hunk")
+			bufMap("n", "<leader>p", gitsigns.preview_hunk_inline, "git: preview hunk")
+			bufMap("n", "<leader>a", gitsigns.stage_hunk, "git: stage or unstage hunk")
+			bufMap("x", "<leader>a", function()
+				gitsigns.stage_hunk({ vim.fn.line("."), vim.fn.line("v") })
+			end, "git: stage or unstage selected lines")
+			bufMap("n", "<leader>u", gitsigns.reset_hunk, "git: reset hunk")
+			bufMap("x", "<leader>u", function()
+				gitsigns.reset_hunk({ vim.fn.line("."), vim.fn.line("v") })
+			end, "git: reset selected lines")
+			bufMap("n", "<leader>B", function()
+				gitsigns.blame_line({ full = true })
+			end, "git: blame line")
+		end,
+	})
+
 	local builtin = require("telescope.builtin")
 	local telescope_conf = require("telescope.config").values
 	return {
@@ -1233,6 +1084,13 @@ profiles.telescope = function()
 					previewer = telescope_conf.file_previewer({}),
 				})
 				:find()
+		end,
+		hunks = function(all)
+			gitsigns.setqflist(all and "all" or 0, { open = false }, function()
+				vim.schedule(function()
+					builtin.quickfix({ prompt_title = all and "Hunks" or "Hunks: " .. vim.fn.expand("%:t") })
+				end)
+			end)
 		end,
 		explorer = "<cmd>Neotree toggle<CR>",
 		reveal = function()
@@ -1264,12 +1122,14 @@ local function setupUi(name)
 	map("n", "<leader>M", function()
 		actions.git(true)
 	end, { desc = "git: modified files, untracked included" })
-	map("n", "<leader>h", function()
-		pickHunks(false)
-	end, { desc = "git: changed hunks in current file" })
-	map("n", "<leader>H", function()
-		pickHunks(true)
-	end, { desc = "git: changed hunks in all files" })
+	if actions.hunks then
+		map("n", "<leader>h", function()
+			actions.hunks(false)
+		end, { desc = "git: changed hunks in current file" })
+		map("n", "<leader>H", function()
+			actions.hunks(true)
+		end, { desc = "git: changed hunks in all files" })
+	end
 	map("n", "<leader>e", actions.explorer, { desc = "explorer: open at cwd" })
 	map("n", "\\", actions.reveal, { desc = "explorer: open at current file" })
 end
