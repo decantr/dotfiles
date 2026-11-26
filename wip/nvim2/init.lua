@@ -9,7 +9,6 @@ vim.loader.enable()
 
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
-vim.g.have_nerd_font = false
 
 vim.o.number = true
 vim.o.relativenumber = true
@@ -77,33 +76,15 @@ vim.o.foldlevelstart = 99
 vim.g.netrw_banner = 0
 vim.g.netrw_liststyle = 3
 vim.g.netrw_winsize = 25
+-- `r` toggles this at runtime; pin it so every session starts the same way.
+vim.g.netrw_sort_direction = "normal"
 
 -- Deferred because reading the system clipboard on startup is slow.
 vim.schedule(function()
 	vim.o.clipboard = "unnamedplus"
 end)
 
--- true: render via cterm so every colour comes from the terminal palette and follows it automatically
--- false: lunaperche's own gui palette, with the fixes below for groups it leaves undefined
-local use_terminal_colors = true
-
--- lunaperche leaves the float groups unset and inverts StatusLine, so patch both on every load.
-local function fillGaps()
-	local function hlOf(name)
-		return vim.api.nvim_get_hl(0, { name = name, link = false })
-	end
-
-	local normal, separator = hlOf("Normal"), hlOf("WinSeparator")
-	local menu, dim = hlOf("Pmenu"), hlOf("NonText")
-
-	vim.api.nvim_set_hl(0, "NormalFloat", { link = "Normal" })
-	-- lunaperche gives WinSeparator a solid grey bg, which a float border must not inherit
-	vim.api.nvim_set_hl(0, "FloatBorder", { fg = separator.fg, bg = normal.bg })
-	vim.api.nvim_set_hl(0, "FloatTitle", { fg = normal.fg, bg = normal.bg, bold = true })
-	vim.api.nvim_set_hl(0, "StatusLine", { fg = normal.fg, bg = menu.bg })
-	vim.api.nvim_set_hl(0, "StatusLineNC", { fg = dim.fg, bg = menu.bg })
-end
-
+-- cterm only, so every colour comes from the terminal palette and follows its theme.
 local function fillTermGaps()
 	-- 0 and 15 are the terminal's own background and foreground, so a panel needs one of the mid greys
 	local panel = vim.o.background == "light" and 7 or 8
@@ -129,19 +110,14 @@ local function fillTermGaps()
 end
 
 -- "default" is the only built-in that stays inside ANSI 0-15 and leaves Normal's bg unset
-local scheme = use_terminal_colors and "default" or "lunaperche"
-
 vim.api.nvim_create_autocmd("ColorScheme", {
 	group = vim.api.nvim_create_augroup("theme_fill_gaps", { clear = true }),
-	pattern = scheme,
-	callback = use_terminal_colors and fillTermGaps or fillGaps,
+	pattern = "default",
+	callback = fillTermGaps,
 })
 
-if use_terminal_colors then
-	vim.o.termguicolors = false
-end
-
-pcall(vim.cmd.colorscheme, scheme)
+vim.o.termguicolors = false
+pcall(vim.cmd.colorscheme, "default")
 
 -- ============================================================
 -- STATUSLINE
@@ -446,26 +422,15 @@ vim.diagnostic.config({
 -- ============================================================
 -- Configured with the built-in client, no lspconfig. See `:help vim.lsp.config`.
 
--- phpantom runs PHPStan only on save, and drops a save that arrives before its index is built.
 local phpantom_indexed = {}
 
-local function requestPhpstan(client, bufnr)
-	if not vim.bo[bufnr].modified then
-		client:notify("textDocument/didSave", { textDocument = { uri = vim.uri_from_bufnr(bufnr) } })
-	end
-end
-
+-- The token carries a counter suffix, e.g. phpantom/full-index/1.
 vim.api.nvim_create_autocmd("LspProgress", {
 	group = augroup("phpantom"),
 	pattern = "end",
 	callback = function(ev)
-		local client = vim.lsp.get_client_by_id(ev.data.client_id)
-		if not client or ev.data.params.token ~= "phpantom/full-index" or phpantom_indexed[client.id] then
-			return
-		end
-		phpantom_indexed[client.id] = true
-		for bufnr in pairs(client.attached_buffers) do
-			requestPhpstan(client, bufnr)
+		if tostring(ev.data.params.token):match("^phpantom/full%-index") then
+			phpantom_indexed[ev.data.client_id] = true
 		end
 	end,
 })
@@ -486,10 +451,20 @@ local servers = {
 				provider.workspaceDiagnostics = false
 			end
 		end,
+		-- 1.1 skips PHPStan for files opened mid-index and ignores a save before their first diagnostics.
 		on_attach = function(client, bufnr)
 			if phpantom_indexed[client.id] then
-				requestPhpstan(client, bufnr)
+				return
 			end
+			vim.api.nvim_create_autocmd("DiagnosticChanged", {
+				buffer = bufnr,
+				once = true,
+				callback = function()
+					if not client:is_stopped() and not vim.bo[bufnr].modified then
+						client:notify("textDocument/didSave", { textDocument = { uri = vim.uri_from_bufnr(bufnr) } })
+					end
+				end,
+			})
 		end,
 	},
 	lua_ls = {
@@ -726,7 +701,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- FILE PICKER & EXPLORER
 -- ============================================================
 -- Two interchangeable profiles behind one switch, all bound to the same keys.
--- Choose with `NVIM_UI=builtin ./run.sh`, `:UiProfile builtin`, or the default below.
+-- Choose with `NVIM_UI=builtin ./run.sh`, or the default below.
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
@@ -1279,9 +1254,7 @@ local function setupUi(name)
 		return
 	end
 
-	ui_profile = name
 	map("n", "<leader><leader>", actions.files, { desc = "find: files" })
-	map("n", "<leader>f", actions.files, { desc = "find: files (alias for `<leader><leader>`)" })
 	map("n", "<leader>b", actions.buffers, { desc = "find: buffers" })
 	map("n", "<leader>g", actions.grep, { desc = "find: grep" })
 	map("n", "<leader>o", actions.oldfiles, { desc = "find: old files" })
@@ -1301,76 +1274,7 @@ local function setupUi(name)
 	map("n", "\\", actions.reveal, { desc = "explorer: open at current file" })
 end
 
-vim.api.nvim_create_user_command("UiProfile", function(o)
-	if o.args == "" then
-		vim.notify("UI profile: " .. ui_profile)
-		return
-	end
-	setupUi(o.args)
-end, {
-	nargs = "?",
-	desc = "show or switch the picker/explorer profile",
-	complete = function()
-		return vim.tbl_keys(profiles)
-	end,
-})
-
 setupUi(ui_profile)
-
--- ============================================================
--- NETRW
--- ============================================================
--- `r` toggles this at runtime; pin it so every session starts the same way.
-vim.g.netrw_sort_direction = "normal"
-
-local function previewWindow()
-	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-		if vim.wo[win].previewwindow then
-			return win
-		end
-	end
-end
-
-vim.api.nvim_create_autocmd("FileType", {
-	group = augroup("netrw"),
-	pattern = "netrw",
-	callback = function(ev)
-		local opts = { buffer = ev.buf, silent = true }
-
-		-- In tree view <CR> only expands a directory in place, so split the two:
-		-- <CR> descends (resets the tree top), <Tab> keeps the expand/collapse.
-		vim.keymap.set("n", "<CR>", function()
-			local line = vim.api.nvim_get_current_line()
-			if line:match("%.%./%s*$") then
-				return "-"
-			end
-			return line:match("/%s*$") and "gn" or "<Plug>NetrwLocalBrowseCheck"
-		end, vim.tbl_extend("force", opts, { expr = true, remap = true, desc = "netrw: descend or open" }))
-
-		vim.keymap.set("n", "<Tab>", "<Plug>NetrwLocalBrowseCheck", vim.tbl_extend("force", opts, {
-			remap = true,
-			desc = "netrw: expand or collapse (alias for netrw's `<CR>`)",
-		}))
-
-		-- netrw only opens the preview; make the same key close it again.
-		vim.keymap.set("n", "p", function()
-			local win = previewWindow()
-			if win then
-				vim.api.nvim_win_close(win, false)
-				return
-			end
-			local word = vim.fn["netrw#Call"]("NetrwGetWord")
-			vim.fn["netrw#Call"]("NetrwPreview", vim.fn["netrw#Call"]("NetrwBrowseChgDir", 1, word, 1, 1))
-		end, vim.tbl_extend("force", opts, { desc = "netrw: toggle preview" }))
-
-		-- netrw claims <C-l> for refresh, which shadows the global window motion.
-		vim.keymap.set("n", "<C-l>", "<C-w><C-l>", vim.tbl_extend("force", opts, { desc = "netrw: focus right window (alias for `<C-w>l`)" }))
-		vim.keymap.set("n", "<C-r>", "<Plug>NetrwRefresh", vim.tbl_extend("force", opts, {
-			remap = true,
-			desc = "netrw: refresh listing (alias for netrw's `<C-l>`)",
-		}))
-	end,
-})
 
 -- ============================================================
 -- TESTS
