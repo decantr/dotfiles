@@ -1182,11 +1182,75 @@ local function closeTest()
 	end
 end
 
+-- Pest prints "at path:line" after the message, PHPUnit prints a bare "path:line".
+local function parseFailures(lines, root)
+	local failures, seen, message = {}, {}, nil
+	for i, line in ipairs(lines) do
+		if line:match("^%s*FAILED%s") or line:match("^%d+%) ") then
+			message = nil
+			for j = i + 1, math.min(i + 3, #lines) do
+				if vim.trim(lines[j]) ~= "" then
+					message = vim.trim(lines[j])
+					break
+				end
+			end
+		end
+
+		local path, lnum = line:match("^%s*at (%S+%.php):(%d+)%s*$")
+		if not path then
+			path, lnum = line:match("^(%S+%.php):(%d+)%s*$")
+		end
+		if path and not path:match("/vendor/") and not vim.startswith(path, "vendor/") then
+			local full = vim.startswith(path, "/") and path or vim.fs.joinpath(root, path)
+			local key = full .. ":" .. lnum
+			if not seen[key] and vim.uv.fs_stat(full) then
+				seen[key] = true
+				table.insert(failures, { filename = full, lnum = tonumber(lnum), text = message or "failed" })
+			end
+		end
+	end
+	return failures
+end
+
+local test_failures = {}
+
+local function setFailureList()
+	vim.fn.setqflist({}, " ", { title = "Test failures", items = test_failures })
+end
+
 local function runTest(test)
 	closeTest()
+	test_failures = {}
 
 	vim.cmd("botright 15new")
-	vim.fn.jobstart(test.cmd, { term = true, cwd = test.root })
+	-- Raw stdout, not the terminal buffer: the buffer splits long paths across lines.
+	local output = { "" }
+	vim.fn.jobstart(test.cmd, {
+		term = true,
+		cwd = test.root,
+		on_stdout = function(_, data)
+			output[#output] = output[#output] .. data[1]
+			for i = 2, #data do
+				table.insert(output, data[i])
+			end
+		end,
+		on_exit = function(_, code)
+			vim.schedule(function()
+				if code == 0 then
+					return
+				end
+				local lines = vim.tbl_map(function(line)
+					line = line:gsub("\27%].-\27\\", ""):gsub("\27%].-\7", "")
+					return (line:gsub("\27%[[%d;?]*%a", ""):gsub("\r", ""))
+				end, output)
+				test_failures = parseFailures(lines, test.root)
+				if #test_failures > 0 then
+					setFailureList()
+					vim.notify(("%d failure(s), <leader>tf jumps to the first"):format(#test_failures))
+				end
+			end)
+		end,
+	})
 	test_term_buf = vim.api.nvim_get_current_buf()
 	vim.cmd.wincmd("p")
 	last_test = test
@@ -1225,6 +1289,15 @@ map("n", "<leader>tl", function()
 	runTest(last_test)
 end, { desc = "test: rerun last" })
 map("n", "<leader>tq", closeTest, { desc = "test: close output" })
+-- Rebuilt from the last run, so a grep in between does not lose the failures.
+map("n", "<leader>tf", function()
+	if #test_failures == 0 then
+		vim.notify("no test failures", vim.log.levels.WARN)
+		return
+	end
+	setFailureList()
+	vim.cmd.cfirst()
+end, { desc = "test: jump to first failure" })
 
 -- ============================================================
 -- KEYMAP CHEATSHEET
