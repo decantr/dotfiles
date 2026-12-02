@@ -1166,7 +1166,7 @@ setupUi(ui_profile)
 -- ============================================================
 -- BUFFER TABS
 -- ============================================================
--- barbar with plugins; a 'tabline' of listed buffers without them. Both number tabs for <M-1>..<M-9>.
+-- barbar with plugins; a 'tabline' of listed buffers without them. Both number tabs for <C-1>..<C-9>.
 
 local function listedBuffers()
 	return vim.tbl_filter(function(buf)
@@ -1282,13 +1282,11 @@ end
 
 map("n", "<S-h>", previousBuffer, { desc = "buffer: previous (alias for `[b`)" })
 map("n", "<S-l>", nextBuffer, { desc = "buffer: next (alias for `]b`)" })
--- Ctrl-digit only reaches Nvim from terminals with the kitty/CSI-u keyboard protocol; macOS Option composes characters.
+-- Ctrl-digit only reaches Nvim from terminals with the kitty/CSI-u keyboard protocol.
 for index = 1, 9 do
-	for _, modifier in ipairs({ "M", "C" }) do
-		map("n", ("<%s-%d>"):format(modifier, index), function()
-			goToBuffer(index)
-		end, { desc = "buffer: go to tab " .. index })
-	end
+	map("n", ("<C-%d>"):format(index), function()
+		goToBuffer(index)
+	end, { desc = "buffer: go to tab " .. index })
 end
 
 -- ============================================================
