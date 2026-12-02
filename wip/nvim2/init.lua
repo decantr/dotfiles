@@ -57,7 +57,7 @@ vim.o.shiftwidth = 0
 vim.o.softtabstop = 0
 vim.o.shiftround = true
 
--- Built-in completion, driven by the LSP client. See `:help ins-completion`.
+-- Built-in completion for the "builtin" profile; blink.cmp replaces it otherwise. See `:help ins-completion`.
 -- noinsert highlights the first LSP item for <CR>; 'autocomplete' forces noselect regardless.
 vim.o.completeopt = "menuone,noinsert,popup,fuzzy"
 -- Sources for 'autocomplete', which only runs in buffers without an LSP (see the completion autocmd).
@@ -227,14 +227,16 @@ local function augroup(name)
 	return vim.api.nvim_create_augroup("cfg." .. name, { clear = true })
 end
 
--- Checked on InsertEnter because an LSP can attach late; LSP and prompt buffers (Telescope) skip it.
-vim.api.nvim_create_autocmd("InsertEnter", {
-	group = augroup("completion"),
-	callback = function(ev)
-		local has_lsp = #vim.lsp.get_clients({ bufnr = ev.buf, method = "textDocument/completion" }) > 0
-		vim.bo[ev.buf].autocomplete = not use_plugins and vim.bo[ev.buf].buftype == "" and not has_lsp
-	end,
-})
+-- Checked on InsertEnter because an LSP can attach late; LSP and prompt buffers skip it.
+if not use_plugins then
+	vim.api.nvim_create_autocmd("InsertEnter", {
+		group = augroup("completion"),
+		callback = function(ev)
+			local has_lsp = #vim.lsp.get_clients({ bufnr = ev.buf, method = "textDocument/completion" }) > 0
+			vim.bo[ev.buf].autocomplete = vim.bo[ev.buf].buftype == "" and not has_lsp
+		end,
+	})
+end
 
 vim.api.nvim_create_autocmd("TextYankPost", {
 	group = augroup("yank"),
@@ -416,7 +418,7 @@ local servers = {
 	mise = {
 		cmd = { "mise", "lsp" },
 		filetypes = { "toml" },
-		root_markers = { "mise.toml" } ,
+		root_markers = { "mise.toml" },
 	},
 }
 
@@ -551,6 +553,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
 		if client:supports_method("textDocument/documentHighlight") then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.highlight", { clear = false })
+			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
 			vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
 				group = group,
 				buffer = ev.buf,
@@ -711,7 +714,7 @@ local function listBuffers()
 	return out
 end
 
--- A picker in ~50 lines: read keys with getcharstr(), filter with matchfuzzy().
+-- A picker with no plugins: read keys with getcharstr(), filter with matchfuzzy().
 local function pick(title, items, on_choice)
 	if #items == 0 then
 		vim.notify("nothing to pick", vim.log.levels.WARN)
@@ -867,14 +870,9 @@ local function pick(title, items, on_choice)
 		-- Only path-like items belong in a quickfix list; help tags and keymaps do not.
 		local entries = {}
 		for _, item in ipairs(quickfix) do
-			-- A hunk carries its own 'path:lnum' prefix; a plain file does not.
-			local name, at = item:match("^(.-):(%d+)")
-			local path = name and vim.fn.fnamemodify(name, ":p")
-			if not (path and vim.uv.fs_stat(path)) then
-				path, at = vim.fn.fnamemodify(item, ":p"), nil
-			end
+			local path = vim.fn.fnamemodify(item, ":p")
 			if vim.uv.fs_stat(path) then
-				table.insert(entries, { filename = path, lnum = tonumber(at) or lnum or 1, col = 1 })
+				table.insert(entries, { filename = path, lnum = lnum or 1, col = 1 })
 			end
 		end
 		if #entries == 0 then
@@ -1358,8 +1356,8 @@ end, { desc = "help: keymap cheatsheet" })
 -- TREESITTER
 -- ============================================================
 -- Nvim ships parsers for c, lua, markdown, query, vim and vimdoc. The rest are
--- fetched and compiled by nvim-treesitter; `:lua vim.pack.update()` refreshes
--- the plugin and the PackChanged hook above rebuilds the grammars.
+-- fetched and compiled by nvim-treesitter; `:PackUpdate` refreshes the plugin
+-- and the PackChanged hook above rebuilds the grammars.
 vim.pack.add({ { src = gh("nvim-treesitter/nvim-treesitter"), version = "main" } })
 
 require("nvim-treesitter").install({
