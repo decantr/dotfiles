@@ -1392,6 +1392,45 @@ if use_plugins then
 end
 
 -- ============================================================
+-- SESSIONS
+-- ============================================================
+-- One session per folder, saved on quit; <leader>L loads it back.
+
+vim.o.sessionoptions = "buffers,curdir,folds,tabpages,winsize"
+
+local function sessionFile()
+	local dir = vim.fs.joinpath(vim.fn.stdpath("state"), "sessions")
+	vim.fn.mkdir(dir, "p")
+	return vim.fs.joinpath(dir, (vim.uv.cwd():gsub("[/\\:]", "%%")) .. ".vim")
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+	group = augroup("session"),
+	callback = function()
+		if #listedBuffers() == 0 then
+			return
+		end
+		-- Sidebars, terminals and lists come back as empty windows, so leave them out.
+		for _, win in ipairs(vim.api.nvim_list_wins()) do
+			local buf = vim.api.nvim_win_get_buf(win)
+			if vim.bo[buf].buftype ~= "" or vim.bo[buf].filetype == "neo-tree" then
+				pcall(vim.api.nvim_win_close, win, true)
+			end
+		end
+		vim.cmd.mksession({ vim.fn.fnameescape(sessionFile()), bang = true })
+	end,
+})
+
+map("n", "<leader>L", function()
+	local file = sessionFile()
+	if not vim.uv.fs_stat(file) then
+		vim.notify("no session for " .. vim.uv.cwd(), vim.log.levels.WARN)
+		return
+	end
+	vim.cmd.source(vim.fn.fnameescape(file))
+end, { desc = "session: load the last one for this folder" })
+
+-- ============================================================
 -- TESTS
 -- ============================================================
 -- vim-test builds the command; a terminal split runs it, so output keeps its colours and its failures can be read.
