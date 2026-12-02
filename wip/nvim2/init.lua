@@ -1015,7 +1015,10 @@ profiles.telescope = function()
 	pcall(telescope.load_extension, "fzf")
 	pcall(telescope.load_extension, "ui-select")
 	require("neo-tree").setup({
-		filesystem = { window = { mappings = { ["\\"] = "close_window" } } },
+		filesystem = {
+			follow_current_file = { enabled = true },
+			window = { mappings = { ["\\"] = "close_window" } },
+		},
 	})
 
 	-- Telescope wipes the prompt buffer on close, so read the query on BufLeave.
