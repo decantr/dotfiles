@@ -115,6 +115,11 @@ local function fillTermGaps()
 	vim.api.nvim_set_hl(0, "FloatTitle", { ctermfg = 0, ctermbg = float_panel, cterm = { bold = true } })
 	vim.api.nvim_set_hl(0, "PmenuSel", { ctermfg = 0, ctermbg = 15, cterm = { bold = true } })
 	vim.api.nvim_set_hl(0, "PmenuThumb", { ctermbg = 15 })
+
+	-- Buffer tabs use the menu's pair: panel for the rest, light for the current one.
+	vim.api.nvim_set_hl(0, "TabLineFill", { ctermbg = panel })
+	vim.api.nvim_set_hl(0, "TabLine", { ctermfg = 0, ctermbg = panel })
+	vim.api.nvim_set_hl(0, "TabLineSel", { ctermfg = 0, ctermbg = 15, cterm = { bold = true } })
 end
 
 -- "default" is the only built-in that stays inside ANSI 0-15 and leaves Normal's bg unset
@@ -1154,6 +1159,105 @@ local function setupUi(name)
 end
 
 setupUi(ui_profile)
+
+-- ============================================================
+-- BUFFER TABS
+-- ============================================================
+-- barbar with plugins; a 'tabline' of listed buffers without them. Both number tabs for <M-1>..<M-9>.
+
+local function listedBuffers()
+	return vim.tbl_filter(function(buf)
+		return vim.bo[buf].buflisted and vim.api.nvim_buf_get_name(buf) ~= ""
+	end, vim.api.nvim_list_bufs())
+end
+
+local goToBuffer, previousBuffer, nextBuffer
+
+if use_plugins then
+	vim.pack.add({ gh("romgrk/barbar.nvim") })
+	vim.g.barbar_auto_setup = false
+	require("barbar").setup({
+		animation = false,
+		-- Plain characters: the defaults are nerd-font glyphs.
+		icons = {
+			buffer_index = true,
+			button = "x",
+			filetype = { enabled = false },
+			diagnostics = {
+				[vim.diagnostic.severity.ERROR] = { enabled = true, icon = "E" },
+				[vim.diagnostic.severity.HINT] = { enabled = false },
+			},
+			modified = { button = "+" },
+			pinned = { button = "^", filename = true },
+		},
+		sidebar_filetypes = { ["neo-tree"] = true },
+	})
+
+	goToBuffer = function(index)
+		vim.cmd("BufferGoto " .. index)
+	end
+	previousBuffer = "<cmd>BufferPrevious<CR>"
+	nextBuffer = "<cmd>BufferNext<CR>"
+	map("n", "<leader>x", "<cmd>BufferClose<CR>", { desc = "buffer: close" })
+	map("n", "<leader>P", "<cmd>BufferPin<CR>", { desc = "buffer: pin or unpin" })
+	map("n", "<leader>j", "<cmd>BufferPick<CR>", { desc = "buffer: jump by letter" })
+else
+	function _G.bufferTabClick(buf, _, button)
+		if button == "m" then
+			vim.cmd.bdelete(buf)
+		else
+			vim.api.nvim_set_current_buf(buf)
+		end
+	end
+
+	function _G.bufferTabline()
+		local buffers = listedBuffers()
+		local name_count = {}
+		for _, buf in ipairs(buffers) do
+			local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
+			name_count[name] = (name_count[name] or 0) + 1
+		end
+
+		local current = vim.api.nvim_get_current_buf()
+		local parts = {}
+		for index, buf in ipairs(buffers) do
+			local path = vim.api.nvim_buf_get_name(buf)
+			local name = vim.fn.fnamemodify(path, ":t")
+			-- Two index.ts tabs are told apart by their folder.
+			if name_count[name] > 1 then
+				name = vim.fn.fnamemodify(path, ":h:t") .. "/" .. name
+			end
+			local group = buf == current and "%#TabLineSel#" or "%#TabLine#"
+			local modified = vim.bo[buf].modified and " +" or ""
+			table.insert(parts, ("%s%%%d@v:lua.bufferTabClick@ %d %s%s %%X"):format(group, buf, index, name:gsub("%%", "%%%%"), modified))
+		end
+		return table.concat(parts) .. "%#TabLineFill#"
+	end
+
+	vim.o.showtabline = 2
+	vim.o.tabline = "%!v:lua.bufferTabline()"
+
+	goToBuffer = function(index)
+		local buf = listedBuffers()[index]
+		if buf then
+			vim.api.nvim_set_current_buf(buf)
+		end
+	end
+	previousBuffer = "<cmd>bprevious<CR>"
+	nextBuffer = "<cmd>bnext<CR>"
+	map("n", "<leader>x", "<cmd>bdelete<CR>", { desc = "buffer: close" })
+end
+
+map("n", "<S-h>", previousBuffer, { desc = "buffer: previous (alias for `[b`)" })
+map("n", "<S-l>", nextBuffer, { desc = "buffer: next (alias for `]b`)" })
+-- Ctrl-digit only reaches Nvim from terminals with the kitty/CSI-u keyboard protocol; macOS Option composes characters.
+for index = 1, 9 do
+	for _, modifier in ipairs({ "M", "C" }) do
+		map("n", ("<%s-%d>"):format(modifier, index), function()
+			goToBuffer(index)
+		end, { desc = "buffer: go to tab " .. index })
+	end
+end
 
 -- ============================================================
 -- TESTS
