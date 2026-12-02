@@ -601,7 +601,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
---   telescope  telescope + neo-tree + gitsigns           7 plugins + make
+--   telescope  telescope + neo-tree + gitsigns, with blink.cmp and vim-test   9 plugins + make
 
 local function gotoLine(lnum)
 	if not lnum then
@@ -1161,42 +1161,9 @@ setupUi(ui_profile)
 -- ============================================================
 -- TESTS
 -- ============================================================
--- Runs in a terminal split, so output keeps its colours and the run can be read after.
+-- vim-test builds the command; a terminal split runs it, so output keeps its colours and its failures can be read.
 
-local last_test, test_term_buf
-
--- Pest filters on the description, phpunit on the method name.
-local function nearestTestName(buf, lnum)
-	for i = lnum, 1, -1 do
-		local line = vim.api.nvim_buf_get_lines(buf, i - 1, i, false)[1]
-		local _, name = line:match("^%s*it%s*%(%s*(['\"])(.-)%1")
-		if not name then
-			_, name = line:match("^%s*test%s*%(%s*(['\"])(.-)%1")
-		end
-		name = name or line:match("function%s+(test[%w_]*)%s*%(")
-		if name then
-			return name
-		end
-	end
-end
-
-local function phpTestCommand(buf, root, scope)
-	local runner = vim.uv.fs_stat(vim.fs.joinpath(root, "vendor/bin/pest")) and "vendor/bin/pest" or "vendor/bin/phpunit"
-	local file = vim.fs.relpath(root, vim.api.nvim_buf_get_name(buf))
-	local cmd = { runner, file }
-	-- Refusing here keeps last_test pointing at a real test when the wrong file is focused.
-	if not nearestTestName(buf, vim.api.nvim_buf_line_count(buf)) then
-		return nil, "no tests in this file"
-	end
-	if scope == "nearest" then
-		local name = nearestTestName(buf, vim.api.nvim_win_get_cursor(0)[1])
-		if not name then
-			return nil, "no test above the cursor"
-		end
-		vim.list_extend(cmd, { "--filter", vim.fn.escape(name, "\\^$.*+?()[]{}|/") })
-	end
-	return cmd
-end
+local test_term_buf
 
 local function closeTest()
 	if test_term_buf and vim.api.nvim_buf_is_valid(test_term_buf) then
@@ -1204,11 +1171,11 @@ local function closeTest()
 	end
 end
 
--- Pest prints "at path:line" after the message, PHPUnit prints a bare "path:line".
+-- Pest prints "at path:line" and numbered "2   path:line" frames, PHPUnit a bare "path:line", Vitest "❯ path:line:col".
 local function parseFailures(lines, root)
 	local failures, seen, message = {}, {}, nil
 	for i, line in ipairs(lines) do
-		if line:match("^%s*FAILED%s") or line:match("^%d+%) ") then
+		if line:match("^%s*FAILE?D?%s") or line:match("^%d+%) ") then
 			message = nil
 			for j = i + 1, math.min(i + 3, #lines) do
 				if vim.trim(lines[j]) ~= "" then
@@ -1220,9 +1187,16 @@ local function parseFailures(lines, root)
 
 		local path, lnum = line:match("^%s*at (%S+%.php):(%d+)%s*$")
 		if not path then
+			path, lnum = line:match("^%s*%d+%s+(%S+%.php):(%d+)%s*$")
+		end
+		if not path then
 			path, lnum = line:match("^(%S+%.php):(%d+)%s*$")
 		end
-		if path and not path:match("/vendor/") and not vim.startswith(path, "vendor/") then
+		if not path then
+			path, lnum = line:match("^%s*❯ (%S+%.[jt]sx?):(%d+):%d+%s*$")
+		end
+		local dependency = path and (path:match("/vendor/") or path:match("/node_modules/") or path:match("^vendor/") or path:match("^node_modules/"))
+		if path and not dependency then
 			local full = vim.startswith(path, "/") and path or vim.fs.joinpath(root, path)
 			local key = full .. ":" .. lnum
 			if not seen[key] and vim.uv.fs_stat(full) then
@@ -1240,16 +1214,17 @@ local function setFailureList()
 	vim.fn.setqflist({}, " ", { title = "Test failures", items = test_failures })
 end
 
-local function runTest(test)
+local function runTest(cmd)
 	closeTest()
 	test_failures = {}
 
+	local root = vim.uv.cwd()
 	vim.cmd("botright 15new")
 	-- Raw stdout, not the terminal buffer: the buffer splits long paths across lines.
 	local output = { "" }
-	vim.fn.jobstart(test.cmd, {
+	vim.fn.jobstart(cmd, {
 		term = true,
-		cwd = test.root,
+		cwd = root,
 		on_stdout = function(_, data)
 			output[#output] = output[#output] .. data[1]
 			for i = 2, #data do
@@ -1265,7 +1240,7 @@ local function runTest(test)
 					line = line:gsub("\27%].-\27\\", ""):gsub("\27%].-\7", "")
 					return (line:gsub("\27%[[%d;?]*%a", ""):gsub("\r", ""))
 				end, output)
-				test_failures = parseFailures(lines, test.root)
+				test_failures = parseFailures(lines, root)
 				if #test_failures > 0 then
 					setFailureList()
 					vim.notify(("%d failure(s), <leader>tf jumps to the first"):format(#test_failures))
@@ -1275,51 +1250,31 @@ local function runTest(test)
 	})
 	test_term_buf = vim.api.nvim_get_current_buf()
 	vim.cmd.wincmd("p")
-	last_test = test
 end
 
-local function testScope(scope)
-	return function()
-		local buf = vim.api.nvim_get_current_buf()
-		if vim.bo[buf].filetype ~= "php" then
-			vim.notify("no test runner for " .. vim.bo[buf].filetype, vim.log.levels.WARN)
-			return
-		end
+-- Tests need the project's own packages, which a remote server without plugins does not have either.
+if use_plugins then
+	vim.pack.add({ gh("vim-test/vim-test") })
+	vim.g["test#custom_strategies"] = { split = runTest }
+	vim.g["test#strategy"] = "split"
+	-- ng is a project dependency, and its default watch mode never exits.
+	vim.g["test#javascript#ngtest#executable"] = "node_modules/.bin/ng test"
+	vim.g["test#javascript#ngtest#options"] = "--watch=false"
 
-		local root = vim.fs.root(buf, "composer.json")
-		if not root then
-			vim.notify("no composer.json above this file", vim.log.levels.WARN)
+	map("n", "<leader>tt", "<cmd>TestFile<CR>", { desc = "test: run file" })
+	map("n", "<leader>tr", "<cmd>TestNearest<CR>", { desc = "test: run nearest" })
+	map("n", "<leader>tl", "<cmd>TestLast<CR>", { desc = "test: rerun last" })
+	map("n", "<leader>tq", closeTest, { desc = "test: close output" })
+	-- Rebuilt from the last run, so a grep in between does not lose the failures.
+	map("n", "<leader>tf", function()
+		if #test_failures == 0 then
+			vim.notify("no test failures", vim.log.levels.WARN)
 			return
 		end
-
-		local cmd, err = phpTestCommand(buf, root, scope)
-		if not cmd then
-			vim.notify(err, vim.log.levels.WARN)
-			return
-		end
-		runTest({ cmd = cmd, root = root })
-	end
+		setFailureList()
+		vim.cmd.cfirst()
+	end, { desc = "test: jump to first failure" })
 end
-
-map("n", "<leader>tt", testScope("file"), { desc = "test: run file" })
-map("n", "<leader>tr", testScope("nearest"), { desc = "test: run nearest above cursor" })
-map("n", "<leader>tl", function()
-	if not last_test then
-		vim.notify("no test has run yet", vim.log.levels.WARN)
-		return
-	end
-	runTest(last_test)
-end, { desc = "test: rerun last" })
-map("n", "<leader>tq", closeTest, { desc = "test: close output" })
--- Rebuilt from the last run, so a grep in between does not lose the failures.
-map("n", "<leader>tf", function()
-	if #test_failures == 0 then
-		vim.notify("no test failures", vim.log.levels.WARN)
-		return
-	end
-	setFailureList()
-	vim.cmd.cfirst()
-end, { desc = "test: jump to first failure" })
 
 -- ============================================================
 -- KEYMAP CHEATSHEET
