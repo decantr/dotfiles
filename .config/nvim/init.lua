@@ -285,6 +285,58 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 	end,
 })
 
+-- 'autoread' only acts when Nvim checks, and it does not check on focus or after a terminal by itself.
+vim.api.nvim_create_autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
+	group = augroup("checktime"),
+	callback = function()
+		if vim.o.buftype ~= "nofile" then
+			vim.cmd.checktime()
+		end
+	end,
+})
+
+-- Commit messages start fresh, so they are left at the top.
+vim.api.nvim_create_autocmd("BufReadPost", {
+	group = augroup("last-position"),
+	callback = function(ev)
+		if vim.list_contains({ "gitcommit", "gitrebase" }, vim.bo[ev.buf].filetype) then
+			return
+		end
+		local mark = vim.api.nvim_buf_get_mark(ev.buf, '"')
+		if mark[1] > 0 and mark[1] <= vim.api.nvim_buf_line_count(ev.buf) then
+			pcall(vim.api.nvim_win_set_cursor, 0, mark)
+		end
+	end,
+})
+
+vim.api.nvim_create_autocmd("FileType", {
+	group = augroup("close-with-q"),
+	pattern = { "help", "qf", "man", "checkhealth", "nvim-pack" },
+	callback = function(ev)
+		vim.bo[ev.buf].buflisted = false
+		map("n", "q", "<cmd>close<CR>", { buffer = ev.buf, silent = true, desc = "window: close" })
+	end,
+})
+
+vim.api.nvim_create_autocmd("VimResized", {
+	group = augroup("resize-splits"),
+	callback = function()
+		local current = vim.fn.tabpagenr()
+		vim.cmd("tabdo wincmd =")
+		vim.cmd.tabnext(current)
+	end,
+})
+
+vim.o.spelllang = "en_gb"
+vim.api.nvim_create_autocmd("FileType", {
+	group = augroup("prose"),
+	pattern = { "gitcommit", "markdown", "text" },
+	callback = function()
+		vim.opt_local.wrap = true
+		vim.opt_local.spell = true
+	end,
+})
+
 -- ============================================================
 -- DIAGNOSTICS
 -- ============================================================
