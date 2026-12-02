@@ -318,8 +318,7 @@ vim.api.nvim_create_autocmd("LspProgress", {
 
 ---@type table<string, vim.lsp.Config>
 local servers = {
-	-- Attached to blade for imports and class hover in Livewire single-file
-	-- components; 0.10.0 skips .blade.php by extension, so members stay unresolved.
+	-- On blade for imports and class hover in Livewire single-file components; 1.1 still leaves `$this->` members unresolved there.
 	phpantom_lsp = {
 		cmd = { "phpantom_lsp", "--stdio" },
 		filetypes = { "php", "blade", "yaml", "xml" },
