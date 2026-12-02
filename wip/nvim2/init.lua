@@ -10,6 +10,14 @@ vim.loader.enable()
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
+-- "builtin" loads no plugins, for remote servers: `NVIM_UI=builtin ./run.sh`.
+local ui_profile = vim.env.NVIM_UI or "telescope"
+local use_plugins = ui_profile ~= "builtin"
+
+local function gh(repo)
+	return "https://github.com/" .. repo
+end
+
 vim.o.number = true
 vim.o.relativenumber = true
 vim.o.signcolumn = "yes"
@@ -196,17 +204,20 @@ map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { desc = "lsp: code act
 map("n", "<leader>ci", vim.lsp.buf.incoming_calls, { desc = "lsp: incoming calls" })
 map("n", "<leader>co", vim.lsp.buf.outgoing_calls, { desc = "lsp: outgoing calls" })
 
-map("i", "<C-Space>", function()
-	vim.lsp.completion.get()
-end, { desc = "lsp: trigger completion (alias for `<C-x><C-o>`)" })
+-- blink.cmp maps these itself when plugins load.
+if not use_plugins then
+	map("i", "<C-Space>", function()
+		vim.lsp.completion.get()
+	end, { desc = "lsp: trigger completion (alias for `<C-x><C-o>`)" })
 
--- Built-in <CR> only accepts after an arrow key, and never fires the "accept" that expands LSP snippets and imports.
-map("i", "<CR>", function()
-	if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ "selected" }).selected ~= -1 then
-		return "<C-y>"
-	end
-	return "<CR>"
-end, { expr = true, desc = "completion: accept selected item (alias for `<C-y>`)" })
+	-- Built-in <CR> only accepts after an arrow key, and never fires the "accept" that expands LSP snippets and imports.
+	map("i", "<CR>", function()
+		if vim.fn.pumvisible() == 1 and vim.fn.complete_info({ "selected" }).selected ~= -1 then
+			return "<C-y>"
+		end
+		return "<CR>"
+	end, { expr = true, desc = "completion: accept selected item (alias for `<C-y>`)" })
+end
 
 -- ============================================================
 -- AUTOCOMMANDS
@@ -221,7 +232,7 @@ vim.api.nvim_create_autocmd("InsertEnter", {
 	group = augroup("completion"),
 	callback = function(ev)
 		local has_lsp = #vim.lsp.get_clients({ bufnr = ev.buf, method = "textDocument/completion" }) > 0
-		vim.bo[ev.buf].autocomplete = vim.bo[ev.buf].buftype == "" and not has_lsp
+		vim.bo[ev.buf].autocomplete = not use_plugins and vim.bo[ev.buf].buftype == "" and not has_lsp
 	end,
 })
 
@@ -409,6 +420,24 @@ local servers = {
 	},
 }
 
+if use_plugins then
+	vim.pack.add({ { src = gh("saghen/blink.cmp"), version = vim.version.range("1.*") } })
+	require("blink.cmp").setup({
+		keymap = { preset = "enter" },
+		completion = {
+			-- Matches the built-in 'noinsert': the first item is highlighted, and only <CR> inserts it.
+			list = { selection = { auto_insert = false } },
+			menu = {
+				border = "none",
+				draw = { columns = { { "label", "label_description", gap = 1 }, { "kind" } } },
+			},
+			documentation = { auto_show = true, auto_show_delay_ms = 200, window = { border = "none" } },
+		},
+		signature = { enabled = true },
+		cmdline = { enabled = false },
+	})
+end
+
 for name, config in pairs(servers) do
 	local bin = config.bin or config.cmd[1]
 	config.bin = nil
@@ -475,7 +504,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			return
 		end
 
-		if client:supports_method("textDocument/completion") then
+		if not use_plugins and client:supports_method("textDocument/completion") then
 			-- autotrigger only fires on triggerCharacters, so a bare name like Pest's `it(` never opened the menu.
 			local provider = client.server_capabilities.completionProvider
 			local trigger_chars = provider.triggerCharacters or {}
@@ -501,7 +530,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			map("n", "gD", vim.lsp.buf.declaration, { buffer = ev.buf, desc = "lsp: go to declaration" })
 		end
 
-		if client:supports_method("textDocument/signatureHelp") then
+		if not use_plugins and client:supports_method("textDocument/signatureHelp") then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.signature", { clear = false })
 			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
 			vim.api.nvim_create_autocmd("InsertCharPre", {
@@ -568,18 +597,11 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- ============================================================
 -- FILE PICKER & EXPLORER
 -- ============================================================
--- Two interchangeable profiles behind one switch, all bound to the same keys.
--- Choose with `NVIM_UI=builtin ./run.sh`, or the default below.
+-- Two interchangeable profiles behind one switch (ui_profile, set at the top), all bound to the same keys.
 -- Only the active profile downloads plugins, so "builtin" stays dependency free.
 --
 --   builtin    matchfuzzy float picker + netrw sidebar   0 plugins
 --   telescope  telescope + neo-tree + gitsigns           7 plugins + make
-
-local ui_profile = vim.env.NVIM_UI or "telescope"
-
-local function gh(repo)
-	return "https://github.com/" .. repo
-end
 
 local function gotoLine(lnum)
 	if not lnum then
