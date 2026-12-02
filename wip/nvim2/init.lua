@@ -417,6 +417,18 @@ local servers = {
 		filetypes = { "typescript", "htmlangular" },
 		root_markers = { "angular.json", "nx.json" },
 	},
+	tailwindcss = {
+		cmd = { "tailwindcss-language-server", "--stdio" },
+		filetypes = { "html", "htmlangular", "css", "scss", "javascript", "typescript", "blade" },
+		-- v4 projects often have no tailwind.config, so look for the dependency instead.
+		root_dir = function(bufnr, on_dir)
+			local name = vim.api.nvim_buf_get_name(bufnr)
+			local package_json = vim.fs.find("package.json", { upward = true, path = vim.fs.dirname(name) })[1]
+			if package_json and vim.fn.readblob(package_json):find('"tailwindcss"', 1, true) then
+				on_dir(vim.fs.dirname(package_json))
+			end
+		end,
+	},
 	pyright = {
 		cmd = { "pyright-langserver", "--stdio" },
 		filetypes = { "python" },
