@@ -20,13 +20,13 @@ press_and_hold = false
 "com.apple.dock" = { "workspaces-swoosh-animation-off" = true }
 
 [dotfiles]
-"~/.config/mise/config.toml" = "mise.toml"
+"~/.config/mise/config.toml" = "~/.local/src/dotfiles/mise.toml"
 "~/.bashrc" = { mode = "symlink" }
 "~/.zshrc" = { mode = "symlink" }
 "~/.config/sway/config" = { source = "~/.local/src/dotfiles/.config/sway/config", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.config/foot/foot.ini" = { source = "~/.local/src/dotfiles/.config/foot/foot.ini", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.config/niri/config.kdl" = { source = "~/.local/src/dotfiles/.config/niri/config.kdl", mode = "symlink", variants = [{ os = "linux" }] }
-"~/.config/skhd/skhdrc" = { mode = "symlink" }
+"~/.config/skhd/skhdrc" = { source = "~/.local/src/dotfiles/.config/skhd/skhdrc", mode = "symlink", variants = [{ os = "macos" }] }
 "~/.config/git/config" = { mode = "symlink" }
 "~/.config/nautilus/scripts-accels" = { source = "~/.local/src/dotfiles/.config/nautilus/scripts-accels", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.local/share/nautilus/scripts/Open Terminal" = { source = "~/.local/src/dotfiles/.local/share/nautilus/scripts/Open Terminal", mode = "symlink", variants = [{ os = "linux" }] }
