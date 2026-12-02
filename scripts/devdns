@@ -1,18 +1,4 @@
 #!/bin/sh
-#
-# reach a remote Herd host's .test sites and dev ports from this machine
-#
-# Usage:
-#   devdns remote	write /etc/hosts entries for the host's sites, open tunnel
-#   devdns local	remove the /etc/hosts entries, close tunnel
-#   devdns status	show hosts entries and forwarded ports
-#   devdns forward PORT...	add ports to the open tunnel
-#   devdns unforward PORT...	remove ports from the open tunnel
-#   devdns trust	copy the host's Herd CA and trust it in the System keychain
-#
-# Environment:
-#   DEVDNS_HOST		Tailscale host name, default macbookpro-m3
-#   DEVDNS_PORTS	ports forwarded to the host's localhost, default "8100 8101 8102 5173 5174"
 
 set -u
 
@@ -23,7 +9,30 @@ MARK_BEGIN="# devdns begin $HOST"
 MARK_END="# devdns end $HOST"
 CONTROL_SOCKET="$HOME/.ssh/devdns-$HOST.sock"
 REMOTE_HERD_PATH='$HOME/Library/Application Support/Herd/bin'
-REMOTE_CA='Library/Application Support/Herd/config/valet/CA/LaravelValetCASelfSigned.pem'
+REMOTE_HERD_CONFIG='Library/Application Support/Herd/config'
+REMOTE_CA="$REMOTE_HERD_CONFIG/valet/CA/LaravelValetCASelfSigned.pem"
+
+usage() {
+	cat <<EOF
+usage: devdns COMMAND
+
+Reach a remote Herd host's .test sites and dev ports from this machine.
+
+Commands:
+  remote              write /etc/hosts entries for the host's sites, open tunnel
+  local               remove the /etc/hosts entries, close tunnel
+  status              show hosts entries and forwarded ports
+  forward PORT...     add ports to the open tunnel
+  unforward PORT...   remove ports from the open tunnel
+  trust               copy the host's Herd CA, trust it in the System keychain
+
+Environment:
+  DEVDNS_HOST         Tailscale host name, default macbookpro-m3
+  DEVDNS_PORTS        ports forwarded to the host's localhost,
+                      default "8100 8101 8102 5173 5174"
+EOF
+	exit 1
+}
 
 _info() {
 	echo ":: $(date -u "+%F %T") : $1"
@@ -61,8 +70,22 @@ flushDns() {
 	sudo killall -HUP mDNSResponder
 }
 
+escapeRegex() {
+	printf '%s\n' "$1" | sed 's#[]\/.*^$[]#\\&#g'
+}
+
+blockRange() {
+	printf '/^%s$/,/^%s$/' \
+		"$(escapeRegex "$MARK_BEGIN")" "$(escapeRegex "$MARK_END")"
+}
+
 hostsWithoutBlock() {
-	sed "/^$MARK_BEGIN\$/,/^$MARK_END\$/d" "$HOSTS_FILE"
+	sed "$(blockRange)d" "$HOSTS_FILE"
+}
+
+newTempFile() {
+	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	trap 'rm -f "$tmp_file"' EXIT
 }
 
 sudoNote() {
@@ -104,7 +127,7 @@ openTunnel() {
 forwardPorts() {
 	action="$1"
 	shift
-	[ "$#" -gt 0 ] || _error "usage: devdns $action PORT..."
+	[ "$#" -gt 0 ] || usage
 	tunnelOpen || _error "tunnel is not open, run: devdns remote"
 
 	ssh_op="forward"
@@ -143,7 +166,7 @@ useRemote() {
 	sites="$(remoteSites)"
 	[ -n "$sites" ] || _error "no Herd sites found on $HOST"
 
-	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	newTempFile
 	{
 		hostsWithoutBlock
 		echo "$MARK_BEGIN"
@@ -155,24 +178,23 @@ useRemote() {
 	} > "$tmp_file"
 
 	writeHosts "$tmp_file"
-	rm -f "$tmp_file"
-	_info "$(echo "$sites" | wc -l | tr -d ' ') sites now resolve to $HOST ($host_ip)"
+	site_count="$(echo "$sites" | wc -l | tr -d ' ')"
+	_info "$site_count sites now resolve to $HOST ($host_ip)"
 
 	openTunnel
 }
 
 useLocal() {
-	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	newTempFile
 	hostsWithoutBlock > "$tmp_file"
 	writeHosts "$tmp_file"
-	rm -f "$tmp_file"
 	_info "removed $HOST entries from $HOSTS_FILE"
 
 	closeTunnel
 }
 
 showStatus() {
-	site_count="$(sed -n "/^$MARK_BEGIN\$/,/^$MARK_END\$/p" "$HOSTS_FILE" \
+	site_count="$(sed -n "$(blockRange)p" "$HOSTS_FILE" \
 		| awk '!/^#/ { print $2 }' | sort -u | wc -l | tr -d ' ')"
 	_info "$HOST sites in $HOSTS_FILE: $site_count"
 	if tunnelOpen; then
@@ -183,13 +205,12 @@ showStatus() {
 }
 
 trustCa() {
-	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	newTempFile
 	scp -q "$HOST:$REMOTE_CA" "$tmp_file" || _error "cannot copy CA from $HOST"
 	sudoNote "add $HOST's Herd CA to the System keychain"
 	sudo security add-trusted-cert -d -r trustRoot \
 		-k /Library/Keychains/System.keychain "$tmp_file" \
 		|| _error "cannot trust CA"
-	rm -f "$tmp_file"
 	_info "trusted Herd CA from $HOST"
 }
 
@@ -199,5 +220,5 @@ case "${1:-}" in
 	status) showStatus ;;
 	trust) trustCa ;;
 	forward | unforward) forwardPorts "$@" ;;
-	*) _error "usage: devdns remote | local | status | trust | forward | unforward" ;;
+	*) usage ;;
 esac
