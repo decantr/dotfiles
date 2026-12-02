@@ -55,6 +55,12 @@ _herd_serves() {
 	return 1
 }
 
+# the herd cli asks the app over AppleScript; denied, it writes broken vhosts
+_herd_reachable() {
+	osascript -e 'tell application "Herd" to get version' >/dev/null 2>&1 ||
+		_error "herd blocks Apple events, allow this terminal to control Herd in Privacy & Security > Automation"
+}
+
 _remove() {
 	target="$1"
 	[ -d "$target" ] && target="$(cd "$target" && pwd -P)"
@@ -95,6 +101,12 @@ _remove() {
 	"$path"/*) _error "inside the target worktree, cd out first: $path" ;;
 	esac
 
+	use_herd=0
+	if [ -n "$branch" ] && _herd_serves "$main_path"; then
+		_herd_reachable
+		use_herd=1
+	fi
+
 	force=""
 	dirty="$(git -C "$path" status --porcelain | wc -l | tr -d ' ')"
 	if [ "$dirty" -gt 0 ]; then
@@ -103,7 +115,7 @@ _remove() {
 	fi
 
 	# --keep-files and --keep-database leave the git side and the data to us
-	if [ -n "$branch" ] && _herd_serves "$main_path"; then
+	if [ "$use_herd" -eq 1 ]; then
 		_info "unregistering herd workspace"
 		herd workspace:delete "$branch" --force --keep-files --keep-database \
 			>/dev/null 2>&1 || _info "herd workspace:delete failed, continuing"
@@ -162,6 +174,12 @@ if [ -e "$path" ]; then
 	_error "path already exists: $path"
 fi
 
+use_herd=0
+if _herd_serves "$root"; then
+	_herd_reachable
+	use_herd=1
+fi
+
 base="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$base" = "HEAD" ]; then
 	base="$(git rev-parse --short HEAD)"
@@ -187,7 +205,7 @@ else
 fi
 
 # herd copies the parent .env and rewrites APP_URL
-if _herd_serves "$root"; then
+if [ "$use_herd" -eq 1 ]; then
 	_info "registering workspace with herd"
 
 	herd workspace \
