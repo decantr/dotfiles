@@ -1,0 +1,203 @@
+#!/bin/sh
+#
+# reach a remote Herd host's .test sites and dev ports from this machine
+#
+# Usage:
+#   devdns remote	write /etc/hosts entries for the host's sites, open tunnel
+#   devdns local	remove the /etc/hosts entries, close tunnel
+#   devdns status	show hosts entries and forwarded ports
+#   devdns forward PORT...	add ports to the open tunnel
+#   devdns unforward PORT...	remove ports from the open tunnel
+#   devdns trust	copy the host's Herd CA and trust it in the System keychain
+#
+# Environment:
+#   DEVDNS_HOST		Tailscale host name, default macbookpro-m3
+#   DEVDNS_PORTS	ports forwarded to the host's localhost, default "8100 8101 8102 5173 5174"
+
+set -u
+
+HOST="${DEVDNS_HOST:-macbookpro-m3}"
+PORTS="${DEVDNS_PORTS:-8100 8101 8102 5173 5174}"
+HOSTS_FILE="/etc/hosts"
+MARK_BEGIN="# devdns begin $HOST"
+MARK_END="# devdns end $HOST"
+CONTROL_SOCKET="$HOME/.ssh/devdns-$HOST.sock"
+REMOTE_HERD_PATH='$HOME/Library/Application Support/Herd/bin'
+REMOTE_CA='Library/Application Support/Herd/config/valet/CA/LaravelValetCASelfSigned.pem'
+
+_info() {
+	echo ":: $(date -u "+%F %T") : $1"
+}
+
+_error() {
+	echo "!! $(date -u "+%F %T") : $1"
+	exit 1
+}
+
+tailscaleCmd() {
+	if command -v tailscale > /dev/null 2>&1; then
+		tailscale "$@"
+	elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
+		/Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"
+	else
+		_error "tailscale CLI not found"
+	fi
+}
+
+hostIp() {
+	tailscaleCmd ip "$1" "$HOST" 2> /dev/null | head -n 1
+}
+
+remoteSites() {
+	ssh -o BatchMode=yes "$HOST" \
+		"PATH=\"$REMOTE_HERD_PATH:\$PATH\"; herd links; herd parked" \
+		| awk -F'|' '$4 ~ /https?:\/\// { print $4 }' \
+		| sed -e 's/[[:space:]]//g' -e 's#^https*://##' \
+		| sort -u
+}
+
+flushDns() {
+	sudo dscacheutil -flushcache
+	sudo killall -HUP mDNSResponder
+}
+
+hostsWithoutBlock() {
+	sed "/^$MARK_BEGIN\$/,/^$MARK_END\$/d" "$HOSTS_FILE"
+}
+
+sudoNote() {
+	sudo -n true 2> /dev/null || _info "sudo needed to $1"
+}
+
+writeHosts() {
+	sudoNote "update $HOSTS_FILE and flush the DNS cache"
+	sudo cp "$HOSTS_FILE" "$HOSTS_FILE.devdns.bak" \
+		|| _error "cannot back up $HOSTS_FILE"
+	sudo tee "$HOSTS_FILE" < "$1" > /dev/null \
+		|| _error "cannot write $HOSTS_FILE"
+	flushDns
+}
+
+tunnelOpen() {
+	ssh -S "$CONTROL_SOCKET" -O check "$HOST" > /dev/null 2>&1
+}
+
+openTunnel() {
+	if tunnelOpen; then
+		_info "tunnel already open"
+		return 0
+	fi
+
+	forward_args=""
+	for port in $PORTS; do
+		forward_args="$forward_args -L $port:localhost:$port"
+	done
+
+	# shellcheck disable=SC2086
+	ssh -M -S "$CONTROL_SOCKET" -f -N \
+		-o ExitOnForwardFailure=yes \
+		$forward_args "$HOST" \
+		|| _error "cannot open tunnel, is a local port already in use?"
+	_info "forwarding localhost ports: $PORTS"
+}
+
+forwardPorts() {
+	action="$1"
+	shift
+	[ "$#" -gt 0 ] || _error "usage: devdns $action PORT..."
+	tunnelOpen || _error "tunnel is not open, run: devdns remote"
+
+	ssh_op="forward"
+	[ "$action" = "unforward" ] && ssh_op="cancel"
+
+	for port in "$@"; do
+		ssh -S "$CONTROL_SOCKET" -O "$ssh_op" \
+			-L "$port:localhost:$port" "$HOST" > /dev/null 2>&1 \
+			|| _error "cannot $action $port, is it already in use?"
+		_info "${action}ed localhost:$port"
+	done
+}
+
+forwardedPorts() {
+	tunnel_pid="$(ssh -S "$CONTROL_SOCKET" -O check "$HOST" 2>&1 \
+		| sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
+	[ -n "$tunnel_pid" ] || return 0
+	lsof -nP -a -p "$tunnel_pid" -iTCP -sTCP:LISTEN 2> /dev/null \
+		| awk 'NR > 1 { sub(/.*:/, "", $9); print $9 }' \
+		| sort -nu | tr '\n' ' ' | sed 's/ $//'
+}
+
+closeTunnel() {
+	tunnelOpen || return 0
+	ssh -S "$CONTROL_SOCKET" -O exit "$HOST" > /dev/null 2>&1
+	_info "tunnel closed"
+}
+
+useRemote() {
+	host_ip="$(hostIp -4)"
+	[ -n "$host_ip" ] || _error "no Tailscale IP for $HOST"
+	# without an AAAA answer here, lookups stall on /etc/resolver/test
+	host_ip6="$(hostIp -6)"
+	[ -n "$host_ip6" ] || _error "no Tailscale IPv6 for $HOST"
+
+	sites="$(remoteSites)"
+	[ -n "$sites" ] || _error "no Herd sites found on $HOST"
+
+	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	{
+		hostsWithoutBlock
+		echo "$MARK_BEGIN"
+		for site in $sites; do
+			printf '%s\t%s\n' "$host_ip" "$site"
+			printf '%s\t%s\n' "$host_ip6" "$site"
+		done
+		echo "$MARK_END"
+	} > "$tmp_file"
+
+	writeHosts "$tmp_file"
+	rm -f "$tmp_file"
+	_info "$(echo "$sites" | wc -l | tr -d ' ') sites now resolve to $HOST ($host_ip)"
+
+	openTunnel
+}
+
+useLocal() {
+	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	hostsWithoutBlock > "$tmp_file"
+	writeHosts "$tmp_file"
+	rm -f "$tmp_file"
+	_info "removed $HOST entries from $HOSTS_FILE"
+
+	closeTunnel
+}
+
+showStatus() {
+	site_count="$(sed -n "/^$MARK_BEGIN\$/,/^$MARK_END\$/p" "$HOSTS_FILE" \
+		| awk '!/^#/ { print $2 }' | sort -u | wc -l | tr -d ' ')"
+	_info "$HOST sites in $HOSTS_FILE: $site_count"
+	if tunnelOpen; then
+		_info "tunnel: open ($(forwardedPorts))"
+	else
+		_info "tunnel: closed"
+	fi
+}
+
+trustCa() {
+	tmp_file="$(mktemp)" || _error "cannot create temp file"
+	scp -q "$HOST:$REMOTE_CA" "$tmp_file" || _error "cannot copy CA from $HOST"
+	sudoNote "add $HOST's Herd CA to the System keychain"
+	sudo security add-trusted-cert -d -r trustRoot \
+		-k /Library/Keychains/System.keychain "$tmp_file" \
+		|| _error "cannot trust CA"
+	rm -f "$tmp_file"
+	_info "trusted Herd CA from $HOST"
+}
+
+case "${1:-}" in
+	remote) useRemote ;;
+	local) useLocal ;;
+	status) showStatus ;;
+	trust) trustCa ;;
+	forward | unforward) forwardPorts "$@" ;;
+	*) _error "usage: devdns remote | local | status | trust | forward | unforward" ;;
+esac
