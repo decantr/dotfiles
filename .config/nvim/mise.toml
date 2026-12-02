@@ -1,0 +1,10 @@
+# Editor tools, off the shell's PATH: init.lua adds them for Nvim. Install: `mise install -C ~/.config/nvim`
+[tools]
+lua-language-server = "latest"
+"npm:@angular/language-server" = "latest"
+"npm:@tailwindcss/language-server" = "latest"
+# TS 7 ships no tsserver.js, so ts_ls falls back to a 6.x
+"npm:typescript" = "6"
+"npm:typescript-language-server" = "latest"
+shfmt = "latest"
+stylua = "latest"

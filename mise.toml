@@ -33,3 +33,4 @@ press_and_hold = false
 "~/.config/systemd/user/nas-backup.service" = { mode = "symlink" }
 "~/.config/systemd/user/nas-backup.timer" = { mode = "symlink" }
 "~/.config/systemd/user/nas-backup-failed.service" = { mode = "symlink" }
+"~/.config/nvim" = { mode = "symlink" }

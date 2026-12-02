@@ -11,5 +11,5 @@ smart_tabs = false
 tab_width = 4
 
 # other
-insert_final_newline = false
+insert_final_newline = true
 trim_trailing_whitespace = true
