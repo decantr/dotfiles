@@ -1387,6 +1387,7 @@ if use_plugins then
 		gh("nvim-mini/mini.pairs"),
 		gh("windwp/nvim-ts-autotag"),
 		gh("MagicDuck/grug-far.nvim"),
+		gh("nvim-mini/mini.hipatterns"),
 	})
 
 	local conform = require("conform")
@@ -1453,6 +1454,86 @@ if use_plugins then
 	map("x", "<leader>r", function()
 		grug_far.with_visual_selection()
 	end, { desc = "search: replace selection across files" })
+
+	-- The 256-colour cube and grey ramp are fixed by the terminal, unlike 0-15, so a hex value maps reliably.
+	local function nearestCterm(r, g, b)
+		local levels = { 0, 95, 135, 175, 215, 255 }
+		local function level(value)
+			local best = 1
+			for i, l in ipairs(levels) do
+				if math.abs(l - value) < math.abs(levels[best] - value) then
+					best = i
+				end
+			end
+			return best - 1
+		end
+		local function distance(rr, gg, bb)
+			return (r - rr) ^ 2 + (g - gg) ^ 2 + (b - bb) ^ 2
+		end
+
+		local ri, gi, bi = level(r), level(g), level(b)
+		local cube, cube_distance = 16 + 36 * ri + 6 * gi + bi, distance(levels[ri + 1], levels[gi + 1], levels[bi + 1])
+		local grey_step = math.max(0, math.min(23, math.floor(((r + g + b) / 3 - 8) / 10 + 0.5)))
+		local grey_value = 8 + 10 * grey_step
+		if distance(grey_value, grey_value, grey_value) < cube_distance then
+			return 232 + grey_step
+		end
+		return cube
+	end
+
+	-- mini.hipatterns only sets gui colours for hex values, which 'notermguicolors' never shows.
+	local hex_groups = {}
+	vim.api.nvim_create_autocmd("ColorScheme", {
+		group = augroup("hex-colours"),
+		callback = function()
+			hex_groups = {}
+		end,
+	})
+	local function hexGroup(_, match)
+		local hex = match:sub(2):lower()
+		if #hex == 3 then
+			hex = hex:gsub(".", "%0%0")
+		end
+		local group = "CfgHex" .. hex
+		if not hex_groups[group] then
+			local r, g, b = tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16)
+			local light = 0.299 * r + 0.587 * g + 0.114 * b > 140
+			vim.api.nvim_set_hl(0, group, { ctermbg = nearestCterm(r, g, b), ctermfg = light and 16 or 231 })
+			hex_groups[group] = true
+		end
+		return group
+	end
+
+	local function keyword(words, group)
+		local patterns = vim.tbl_map(function(word)
+			return "%f[%w]()" .. word .. "()%f[%W]"
+		end, words)
+		return { pattern = patterns, group = group }
+	end
+	require("mini.hipatterns").setup({
+		highlighters = {
+			fixme = keyword({ "FIXME", "FIX", "BUG" }, "MiniHipatternsFixme"),
+			hack = keyword({ "HACK", "WARN", "WARNING", "PERF" }, "MiniHipatternsHack"),
+			todo = keyword({ "TODO" }, "MiniHipatternsTodo"),
+			note = keyword({ "NOTE", "INFO" }, "MiniHipatternsNote"),
+			hex = { pattern = { "#%x%x%x%x%x%x%f[%X]", "#%x%x%x%f[%X]" }, group = hexGroup },
+		},
+	})
+
+	local todo_regex = [[\v<(TODO|FIXME|FIX|BUG|HACK|WARN|WARNING|PERF|NOTE|INFO)>]]
+	-- Replaces Nvim's default ]t/[t, which step through the tag stack.
+	map("n", "]t", function()
+		vim.fn.search(todo_regex, "W")
+	end, { desc = "todo: next comment" })
+	map("n", "[t", function()
+		vim.fn.search(todo_regex, "bW")
+	end, { desc = "todo: previous comment" })
+	map("n", "<leader>T", function()
+		require("telescope.builtin").grep_string({
+			search = [[\b(TODO|FIXME|FIX|BUG|HACK|WARN|WARNING|PERF|NOTE|INFO)\b]],
+			use_regex = true,
+		})
+	end, { desc = "todo: find in project" })
 end
 
 -- ============================================================
