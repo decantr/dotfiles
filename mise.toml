@@ -10,3 +10,4 @@ dotfiles.root = "~/.local/src/dotfiles"
 "~/.config/niri/config.kdl" = { mode = "symlink" }
 "~/.config/skhd/skhdrc" = { mode = "symlink" }
 "~/.config/git/config" = { mode = "symlink" }
+"~/.config/nvim" = { mode = "symlink" }

@@ -10,7 +10,7 @@ vim.loader.enable()
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
 
--- "builtin" loads no plugins, for remote servers: `NVIM_UI=builtin ./run.sh`.
+-- "builtin" loads no plugins, for remote servers: `NVIM_UI=builtin nvim`.
 local ui_profile = vim.env.NVIM_UI or "telescope"
 local use_plugins = ui_profile ~= "builtin"
 
