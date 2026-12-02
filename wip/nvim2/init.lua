@@ -1319,6 +1319,9 @@ end
 if use_plugins then
 	vim.pack.add({
 		gh("stevearc/conform.nvim"),
+		gh("nvim-mini/mini.align"),
+		gh("nvim-mini/mini.pairs"),
+		gh("windwp/nvim-ts-autotag"),
 	})
 
 	local conform = require("conform")
@@ -1372,6 +1375,10 @@ if use_plugins then
 			)
 		end,
 	})
+
+	require("mini.align").setup()
+	require("mini.pairs").setup()
+	require("nvim-ts-autotag").setup()
 end
 
 -- ============================================================
