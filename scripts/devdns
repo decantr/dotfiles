@@ -3,14 +3,14 @@
 set -u
 
 HOST="${DEVDNS_HOST:-macbookpro-m3}"
-PORTS="${DEVDNS_PORTS:-8100 8101 8102 5173 5174}"
+PORTS="${DEVDNS_PORTS:-}"
 HOSTS_FILE="/etc/hosts"
-MARK_BEGIN="# devdns begin $HOST"
-MARK_END="# devdns end $HOST"
+MARK_PREFIX="# devdns"
+MARK_BEGIN="$MARK_PREFIX begin $HOST"
+MARK_END="$MARK_PREFIX end $HOST"
 CONTROL_SOCKET="$HOME/.ssh/devdns-$HOST.sock"
-REMOTE_HERD_PATH='$HOME/Library/Application Support/Herd/bin'
-REMOTE_HERD_CONFIG='Library/Application Support/Herd/config'
-REMOTE_CA="$REMOTE_HERD_CONFIG/valet/CA/LaravelValetCASelfSigned.pem"
+REMOTE_HERD='Library/Application Support/Herd'
+REMOTE_CA="$REMOTE_HERD/config/valet/CA/LaravelValetCASelfSigned.pem"
 
 usage() {
 	cat <<EOF
@@ -19,8 +19,10 @@ usage: devdns COMMAND
 Reach a remote Herd host's .test sites and dev ports from this machine.
 
 Commands:
-  remote              write /etc/hosts entries for the host's sites, open tunnel
+  remote              write /etc/hosts entries for the host's sites,
+                      open the tunnel if DEVDNS_PORTS is set
   local               remove the /etc/hosts entries, close tunnel
+  tunnel              open the tunnel only, e.g. after sleep
   status              show hosts entries and forwarded ports
   forward PORT...     add ports to the open tunnel
   unforward PORT...   remove ports from the open tunnel
@@ -28,8 +30,8 @@ Commands:
 
 Environment:
   DEVDNS_HOST         Tailscale host name, default macbookpro-m3
-  DEVDNS_PORTS        ports forwarded to the host's localhost,
-                      default "8100 8101 8102 5173 5174"
+  DEVDNS_PORTS        ports to forward on remote and tunnel, default none;
+                      Herd proxies on the host replace most forwards
 EOF
 	exit 1
 }
@@ -43,26 +45,40 @@ _error() {
 	exit 1
 }
 
-tailscaleCmd() {
-	if command -v tailscale > /dev/null 2>&1; then
-		tailscale "$@"
+findTailscale() {
+	if command -v tailscale >/dev/null 2>&1; then
+		tailscale_bin="tailscale"
 	elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
-		/Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"
+		tailscale_bin="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 	else
 		_error "tailscale CLI not found"
 	fi
 }
 
 hostIp() {
-	tailscaleCmd ip "$1" "$HOST" 2> /dev/null | head -n 1
+	"$tailscale_bin" ip "$1" "$HOST" 2>/dev/null | head -n 1
 }
 
-remoteSites() {
-	ssh -o BatchMode=yes "$HOST" \
-		"PATH=\"$REMOTE_HERD_PATH:\$PATH\"; herd links; herd parked" \
-		| awk -F'|' '$4 ~ /https?:\/\// { print $4 }' \
-		| sed -e 's/[[:space:]]//g' -e 's#^https*://##' \
-		| sort -u
+herdTables() {
+	remote_cmd="PATH=\"\$HOME/$REMOTE_HERD/bin:\$PATH\";"
+	remote_cmd="$remote_cmd herd links && herd parked && herd proxies"
+	ssh -o BatchMode=yes "$HOST" "$remote_cmd"
+}
+
+siteNames() {
+	awk -F'|' '$4 ~ /https?:\/\// { print $4 }' |
+		sed -e 's/[[:space:]]//g' -e 's#^https*://##' |
+		sort -u
+}
+
+checkPorts() {
+	for port in "$@"; do
+		case "$port" in
+		'' | *[!0-9]*)
+			_error "invalid port: $port, separate ports with spaces"
+			;;
+		esac
+	done
 }
 
 flushDns() {
@@ -79,91 +95,130 @@ blockRange() {
 		"$(escapeRegex "$MARK_BEGIN")" "$(escapeRegex "$MARK_END")"
 }
 
+checkMarkers() {
+	# an unpaired or out of order begin makes sed delete the rest of the file
+	awk -v begin="$MARK_BEGIN" -v end="$MARK_END" '
+		$0 == begin { if (open) bad = 1; open = 1 }
+		$0 == end { if (!open) bad = 1; open = 0 }
+		END { exit (bad || open) }
+	' "$HOSTS_FILE" ||
+		_error "unmatched devdns markers in $HOSTS_FILE, fix it by hand"
+}
+
 hostsWithoutBlock() {
-	sed "$(blockRange)d" "$HOSTS_FILE"
+	# awk adds a missing final newline, so a marker after it gets its own line
+	sed "$(blockRange)d" "$HOSTS_FILE" | awk 1
 }
 
 newTempFile() {
 	tmp_file="$(mktemp)" || _error "cannot create temp file"
 	trap 'rm -f "$tmp_file"' EXIT
+	# sh skips the EXIT trap on a signal unless the signal calls exit
+	trap 'exit 130' INT TERM
 }
 
 sudoNote() {
-	sudo -n true 2> /dev/null || _info "sudo needed to $1"
+	sudo -n true 2>/dev/null || _info "sudo needed to $1"
 }
 
 writeHosts() {
 	sudoNote "update $HOSTS_FILE and flush the DNS cache"
-	sudo cp "$HOSTS_FILE" "$HOSTS_FILE.devdns.bak" \
-		|| _error "cannot back up $HOSTS_FILE"
-	sudo tee "$HOSTS_FILE" < "$1" > /dev/null \
-		|| _error "cannot write $HOSTS_FILE"
+	# back up only a file devdns has not touched, so the backup stays clean
+	if ! grep -q "^$(escapeRegex "$MARK_PREFIX") begin " "$HOSTS_FILE"; then
+		backup_file="$HOSTS_FILE.devdns.$(date +%Y%m%d-%H%M%S)"
+		sudo cp "$HOSTS_FILE" "$backup_file" ||
+			_error "cannot back up $HOSTS_FILE"
+		_info "backed up $HOSTS_FILE to $backup_file"
+	fi
+	sudo tee "$HOSTS_FILE" <"$1" >/dev/null ||
+		_error "cannot write $HOSTS_FILE"
 	flushDns
 }
 
-tunnelOpen() {
-	ssh -S "$CONTROL_SOCKET" -O check "$HOST" > /dev/null 2>&1
+tunnelPid() {
+	ssh -S "$CONTROL_SOCKET" -O check "$HOST" 2>&1 |
+		sed -n 's/.*pid=\([0-9]*\).*/\1/p'
+}
+
+isTunnelOpen() {
+	[ -n "$(tunnelPid)" ]
 }
 
 openTunnel() {
-	if tunnelOpen; then
+	if isTunnelOpen; then
 		_info "tunnel already open"
 		return 0
 	fi
 
-	forward_args=""
-	for port in $PORTS; do
-		forward_args="$forward_args -L $port:localhost:$port"
-	done
+	# a master killed by sleep can leave its socket behind
+	rm -f "$CONTROL_SOCKET"
 
 	# shellcheck disable=SC2086
+	checkPorts $PORTS
+	set --
+	for port in $PORTS; do
+		set -- "$@" -L "$port:localhost:$port"
+	done
+
 	ssh -M -S "$CONTROL_SOCKET" -f -N \
 		-o ExitOnForwardFailure=yes \
-		$forward_args "$HOST" \
-		|| _error "cannot open tunnel, is a local port already in use?"
-	_info "forwarding localhost ports: $PORTS"
+		-o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+		"$@" "$HOST" ||
+		_error "cannot open tunnel, is a local port already in use?"
+	_info "tunnel open, forwarding localhost ports: ${PORTS:-none}"
 }
 
 forwardPorts() {
 	action="$1"
 	shift
 	[ "$#" -gt 0 ] || usage
-	tunnelOpen || _error "tunnel is not open, run: devdns remote"
+	checkPorts "$@"
+	isTunnelOpen || _error "tunnel is not open, run: devdns tunnel"
 
 	ssh_op="forward"
-	[ "$action" = "unforward" ] && ssh_op="cancel"
+	fail_hint="is it already in use?"
+	if [ "$action" = "unforward" ]; then
+		ssh_op="cancel"
+		fail_hint="is it forwarded?"
+	fi
 
 	for port in "$@"; do
 		ssh -S "$CONTROL_SOCKET" -O "$ssh_op" \
-			-L "$port:localhost:$port" "$HOST" > /dev/null 2>&1 \
-			|| _error "cannot $action $port, is it already in use?"
+			-L "$port:localhost:$port" "$HOST" >/dev/null 2>&1 ||
+			_error "cannot $action $port, $fail_hint"
 		_info "${action}ed localhost:$port"
 	done
 }
 
 forwardedPorts() {
-	tunnel_pid="$(ssh -S "$CONTROL_SOCKET" -O check "$HOST" 2>&1 \
-		| sed -n 's/.*pid=\([0-9]*\).*/\1/p')"
-	[ -n "$tunnel_pid" ] || return 0
-	lsof -nP -a -p "$tunnel_pid" -iTCP -sTCP:LISTEN 2> /dev/null \
-		| awk 'NR > 1 { sub(/.*:/, "", $9); print $9 }' \
-		| sort -nu | tr '\n' ' ' | sed 's/ $//'
+	lsof -nP -a -p "$1" -iTCP -sTCP:LISTEN 2>/dev/null |
+		awk 'NR > 1 { sub(/.*:/, "", $9); print $9 }' |
+		sort -nu | tr '\n' ' ' | sed 's/ $//'
 }
 
 closeTunnel() {
-	tunnelOpen || return 0
-	ssh -S "$CONTROL_SOCKET" -O exit "$HOST" > /dev/null 2>&1
+	isTunnelOpen || return 0
+	ssh -S "$CONTROL_SOCKET" -O exit "$HOST" >/dev/null 2>&1 ||
+		_error "cannot close tunnel"
 	_info "tunnel closed"
 }
 
 useRemote() {
+	checkMarkers
+	# before writeHosts, so a bad DEVDNS_PORTS leaves /etc/hosts unchanged
+	# shellcheck disable=SC2086
+	checkPorts $PORTS
+	# outside $(), so a missing CLI exits the script, not a subshell
+	findTailscale
 	host_ip="$(hostIp -4)"
 	[ -n "$host_ip" ] || _error "no Tailscale IP for $HOST"
 	# without an AAAA answer here, lookups stall on /etc/resolver/test
 	host_ip6="$(hostIp -6)"
 	[ -n "$host_ip6" ] || _error "no Tailscale IPv6 for $HOST"
 
-	sites="$(remoteSites)"
+	# a failed ssh inside the pipeline would only show as an empty site list
+	herd_tables="$(herdTables)" || _error "cannot list Herd sites on $HOST"
+	sites="$(printf '%s\n' "$herd_tables" | siteNames)"
 	[ -n "$sites" ] || _error "no Herd sites found on $HOST"
 
 	newTempFile
@@ -175,30 +230,40 @@ useRemote() {
 			printf '%s\t%s\n' "$host_ip6" "$site"
 		done
 		echo "$MARK_END"
-	} > "$tmp_file"
+	} >"$tmp_file"
 
 	writeHosts "$tmp_file"
 	site_count="$(echo "$sites" | wc -l | tr -d ' ')"
 	_info "$site_count sites now resolve to $HOST ($host_ip)"
 
-	openTunnel
+	if [ -n "$PORTS" ]; then
+		openTunnel
+	fi
 }
 
 useLocal() {
-	newTempFile
-	hostsWithoutBlock > "$tmp_file"
-	writeHosts "$tmp_file"
-	_info "removed $HOST entries from $HOSTS_FILE"
+	checkMarkers
+	if grep -qxF "$MARK_BEGIN" "$HOSTS_FILE"; then
+		newTempFile
+		hostsWithoutBlock >"$tmp_file"
+		writeHosts "$tmp_file"
+		_info "removed $HOST entries from $HOSTS_FILE"
+	else
+		_info "no $HOST entries in $HOSTS_FILE"
+	fi
 
 	closeTunnel
 }
 
 showStatus() {
-	site_count="$(sed -n "$(blockRange)p" "$HOSTS_FILE" \
-		| awk '!/^#/ { print $2 }' | sort -u | wc -l | tr -d ' ')"
+	checkMarkers
+	site_count="$(sed -n "$(blockRange)p" "$HOSTS_FILE" |
+		awk '!/^#/ { print $2 }' | sort -u | wc -l | tr -d ' ')"
 	_info "$HOST sites in $HOSTS_FILE: $site_count"
-	if tunnelOpen; then
-		_info "tunnel: open ($(forwardedPorts))"
+	tunnel_pid="$(tunnelPid)"
+	if [ -n "$tunnel_pid" ]; then
+		forwarded="$(forwardedPorts "$tunnel_pid")"
+		_info "tunnel: open, forwarding localhost ports: ${forwarded:-none}"
 	else
 		_info "tunnel: closed"
 	fi
@@ -209,16 +274,17 @@ trustCa() {
 	scp -q "$HOST:$REMOTE_CA" "$tmp_file" || _error "cannot copy CA from $HOST"
 	sudoNote "add $HOST's Herd CA to the System keychain"
 	sudo security add-trusted-cert -d -r trustRoot \
-		-k /Library/Keychains/System.keychain "$tmp_file" \
-		|| _error "cannot trust CA"
+		-k /Library/Keychains/System.keychain "$tmp_file" ||
+		_error "cannot trust CA"
 	_info "trusted Herd CA from $HOST"
 }
 
 case "${1:-}" in
-	remote) useRemote ;;
-	local) useLocal ;;
-	status) showStatus ;;
-	trust) trustCa ;;
-	forward | unforward) forwardPorts "$@" ;;
-	*) usage ;;
+remote) useRemote ;;
+local) useLocal ;;
+tunnel) openTunnel ;;
+status) showStatus ;;
+trust) trustCa ;;
+forward | unforward) forwardPorts "$@" ;;
+*) usage ;;
 esac
