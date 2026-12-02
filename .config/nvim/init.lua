@@ -18,6 +18,15 @@ local function gh(repo)
 	return "https://github.com/" .. repo
 end
 
+-- Editor tools live in this folder's mise.toml, off the shell's PATH, so Nvim adds them for itself and its LSPs.
+if vim.fn.executable("mise") == 1 then
+	local res = vim.system({ "mise", "bin-paths", "-C", vim.fn.stdpath("config") }, { text = true }):wait()
+	if res.code == 0 then
+		local paths = vim.split(vim.trim(res.stdout), "\n", { trimempty = true })
+		vim.env.PATH = table.concat(paths, ":") .. ":" .. vim.env.PATH
+	end
+end
+
 vim.o.number = true
 vim.o.relativenumber = true
 vim.o.signcolumn = "yes"
@@ -442,7 +451,7 @@ local servers = {
 		root_markers = { "tsconfig.json", "package.json", ".git" },
 		-- A project's own typescript wins; TS 7 ships no tsserver.js, so mise pins a 6.x fallback.
 		before_init = function(params)
-			local res = vim.system({ "mise", "where", "npm:typescript" }, { text = true }):wait()
+			local res = vim.system({ "mise", "where", "-C", vim.fn.stdpath("config"), "npm:typescript" }, { text = true }):wait()
 			if res.code == 0 then
 				params.initializationOptions = vim.tbl_deep_extend("force", params.initializationOptions or {}, {
 					tsserver = {
