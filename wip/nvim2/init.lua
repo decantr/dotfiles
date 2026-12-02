@@ -1219,7 +1219,7 @@ else
 		end
 
 		local current = vim.api.nvim_get_current_buf()
-		local parts = {}
+		local tabs, current_index = {}, 1
 		for index, buf in ipairs(buffers) do
 			local path = vim.api.nvim_buf_get_name(buf)
 			local name = vim.fn.fnamemodify(path, ":t")
@@ -1227,11 +1227,40 @@ else
 			if name_count[name] > 1 then
 				name = vim.fn.fnamemodify(path, ":h:t") .. "/" .. name
 			end
+			local text = (" %d %s%s "):format(index, name, vim.bo[buf].modified and " +" or "")
 			local group = buf == current and "%#TabLineSel#" or "%#TabLine#"
-			local modified = vim.bo[buf].modified and " +" or ""
-			table.insert(parts, ("%s%%%d@v:lua.bufferTabClick@ %d %s%s %%X"):format(group, buf, index, name:gsub("%%", "%%%%"), modified))
+			if buf == current then
+				current_index = index
+			end
+			table.insert(tabs, {
+				width = vim.fn.strdisplaywidth(text),
+				format = ("%s%%%d@v:lua.bufferTabClick@%s%%X"):format(group, buf, (text:gsub("%%", "%%%%"))),
+			})
 		end
-		return table.concat(parts) .. "%#TabLineFill#"
+		if #tabs == 0 then
+			return "%#TabLineFill#"
+		end
+
+		-- Grow outward from the current tab, so it stays on screen however many are open; 2 columns hold the < and > markers.
+		local first, last = current_index, current_index
+		local used, room = tabs[current_index].width, vim.o.columns - 2
+		local grew = true
+		while grew do
+			grew = false
+			if last < #tabs and used + tabs[last + 1].width <= room then
+				last, used, grew = last + 1, used + tabs[last + 1].width, true
+			end
+			if first > 1 and used + tabs[first - 1].width <= room then
+				first, used, grew = first - 1, used + tabs[first - 1].width, true
+			end
+		end
+
+		local parts = { first > 1 and "%#TabLineFill#<" or "" }
+		for index = first, last do
+			table.insert(parts, tabs[index].format)
+		end
+		table.insert(parts, last < #tabs and "%#TabLineFill#%=>" or "%#TabLineFill#")
+		return table.concat(parts)
 	end
 
 	vim.o.showtabline = 2
