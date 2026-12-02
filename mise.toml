@@ -23,14 +23,14 @@ press_and_hold = false
 "~/.config/mise/config.toml" = "mise.toml"
 "~/.bashrc" = { mode = "symlink" }
 "~/.zshrc" = { mode = "symlink" }
-"~/.config/sway/config" = { mode = "symlink" }
-"~/.config/foot/foot.ini" = { mode = "symlink" }
-"~/.config/niri/config.kdl" = { mode = "symlink" }
+"~/.config/sway/config" = { source = "~/.local/src/dotfiles/.config/sway/config", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.config/foot/foot.ini" = { source = "~/.local/src/dotfiles/.config/foot/foot.ini", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.config/niri/config.kdl" = { source = "~/.local/src/dotfiles/.config/niri/config.kdl", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.config/skhd/skhdrc" = { mode = "symlink" }
 "~/.config/git/config" = { mode = "symlink" }
-"~/.config/nautilus/scripts-accels" = { mode = "symlink" }
-"~/.local/share/nautilus/scripts/Open Terminal" = { mode = "symlink" }
-"~/.config/systemd/user/nas-backup.service" = { mode = "symlink" }
-"~/.config/systemd/user/nas-backup.timer" = { mode = "symlink" }
-"~/.config/systemd/user/nas-backup-failed.service" = { mode = "symlink" }
+"~/.config/nautilus/scripts-accels" = { source = "~/.local/src/dotfiles/.config/nautilus/scripts-accels", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.local/share/nautilus/scripts/Open Terminal" = { source = "~/.local/src/dotfiles/.local/share/nautilus/scripts/Open Terminal", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.config/systemd/user/nas-backup.service" = { source = "~/.local/src/dotfiles/.config/systemd/user/nas-backup.service", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.config/systemd/user/nas-backup.timer" = { source = "~/.local/src/dotfiles/.config/systemd/user/nas-backup.timer", mode = "symlink", variants = [{ os = "linux" }] }
+"~/.config/systemd/user/nas-backup-failed.service" = { source = "~/.local/src/dotfiles/.config/systemd/user/nas-backup-failed.service", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.config/nvim" = { mode = "symlink" }
