@@ -1322,6 +1322,7 @@ if use_plugins then
 		gh("nvim-mini/mini.align"),
 		gh("nvim-mini/mini.pairs"),
 		gh("windwp/nvim-ts-autotag"),
+		gh("MagicDuck/grug-far.nvim"),
 	})
 
 	local conform = require("conform")
@@ -1379,6 +1380,15 @@ if use_plugins then
 	require("mini.align").setup()
 	require("mini.pairs").setup()
 	require("nvim-ts-autotag").setup()
+
+	local grug_far = require("grug-far")
+	grug_far.setup()
+	map("n", "<leader>r", function()
+		grug_far.open({ prefills = { search = vim.fn.expand("<cword>") } })
+	end, { desc = "search: replace across files" })
+	map("x", "<leader>r", function()
+		grug_far.with_visual_selection()
+	end, { desc = "search: replace selection across files" })
 end
 
 -- ============================================================
