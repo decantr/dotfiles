@@ -168,9 +168,15 @@ function _G.statusGit()
 	return table.concat(parts, " ")
 end
 
+-- Set by the format check on save in EDITING.
+function _G.statusFormat()
+	return vim.b.unformatted and "unformatted  " or ""
+end
+
 vim.o.statusline = table.concat({
 	" %<%f %h%m%r",
 	"%=",
+	"%#DiagnosticWarn#%{v:lua.statusFormat()}%*",
 	"%{v:lua.statusDiagnostics()}",
 	"  %{v:lua.statusGit()}",
 	"  %{&filetype}",
@@ -387,7 +393,9 @@ local servers = {
 			local res = vim.system({ "mise", "where", "npm:typescript" }, { text = true }):wait()
 			if res.code == 0 then
 				params.initializationOptions = vim.tbl_deep_extend("force", params.initializationOptions or {}, {
-					tsserver = { fallbackPath = vim.fs.joinpath(vim.trim(res.stdout), "node_modules", "typescript", "lib") },
+					tsserver = {
+						fallbackPath = vim.fs.joinpath(vim.trim(res.stdout), "node_modules", "typescript", "lib"),
+					},
 				})
 			end
 		end,
@@ -458,8 +466,10 @@ local signature_ns = vim.api.nvim_create_namespace("cfg.lsp.signature")
 local function isSignatureTrigger(buf, char)
 	for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf, method = "textDocument/signatureHelp" })) do
 		local provider = client.server_capabilities.signatureHelpProvider or {}
-		if vim.list_contains(provider.triggerCharacters or {}, char)
-			or vim.list_contains(provider.retriggerCharacters or {}, char) then
+		if
+			vim.list_contains(provider.triggerCharacters or {}, char)
+			or vim.list_contains(provider.retriggerCharacters or {}, char)
+		then
 			return true
 		end
 	end
@@ -480,7 +490,8 @@ local function showSignature(buf)
 			local result = response.result
 			if client and result and result.signatures and #result.signatures > 0 then
 				local triggers = vim.tbl_get(client.server_capabilities, "signatureHelpProvider", "triggerCharacters")
-				local lines, hl = vim.lsp.util.convert_signature_help_to_markdown_lines(result, vim.bo[buf].filetype, triggers)
+				local lines, hl =
+					vim.lsp.util.convert_signature_help_to_markdown_lines(result, vim.bo[buf].filetype, triggers)
 				if lines and #lines > 0 then
 					local float_buf = vim.lsp.util.open_floating_preview(lines, "markdown", {
 						focus = false,
@@ -488,7 +499,13 @@ local function showSignature(buf)
 						close_events = { "InsertLeave" },
 					})
 					if hl then
-						vim.hl.range(float_buf, signature_ns, "LspSignatureActiveParameter", { hl[1], hl[2] }, { hl[3], hl[4] })
+						vim.hl.range(
+							float_buf,
+							signature_ns,
+							"LspSignatureActiveParameter",
+							{ hl[1], hl[2] },
+							{ hl[3], hl[4] }
+						)
 					end
 					return
 				end
@@ -529,7 +546,12 @@ vim.api.nvim_create_autocmd("LspAttach", {
 		end
 
 		if client:supports_method("textDocument/definition") then
-			map("n", "gd", vim.lsp.buf.definition, { buffer = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" })
+			map(
+				"n",
+				"gd",
+				vim.lsp.buf.definition,
+				{ buffer = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" }
+			)
 		end
 
 		if client:supports_method("textDocument/declaration") then
@@ -1290,6 +1312,69 @@ for index = 1, 9 do
 end
 
 -- ============================================================
+-- EDITING
+-- ============================================================
+-- Formatting runs only on <leader>=; a save checks it instead and the statusline shows "unformatted".
+
+if use_plugins then
+	vim.pack.add({
+		gh("stevearc/conform.nvim"),
+	})
+
+	local conform = require("conform")
+	local bun = { "bun_fmt" }
+	conform.setup({
+		formatters_by_ft = {
+			typescript = bun,
+			javascript = bun,
+			html = bun,
+			htmlangular = bun,
+			scss = bun,
+			css = bun,
+			json = bun,
+			lua = { "stylua" },
+			sh = { "shfmt" },
+		},
+		-- PHP and Blade go to phpantom, which runs the project's Pint or php-cs-fixer, else mago.toml's rules.
+		default_format_opts = { lsp_format = "fallback" },
+		formatters = {
+			bun_fmt = { command = "bun", args = { "fmt", "--stdin-filepath", "$FILENAME" }, stdin = true },
+			stylua = { prepend_args = { "--no-editorconfig", "--indent-type", "Tabs" } },
+		},
+	})
+
+	map({ "n", "x" }, "<leader>=", function()
+		local buf = vim.api.nvim_get_current_buf()
+		conform.format({ async = true }, function(err)
+			if not err and vim.api.nvim_buf_is_valid(buf) then
+				vim.b[buf].unformatted = false
+				vim.cmd.redrawstatus()
+			end
+		end)
+	end, { desc = "format: buffer or selection" })
+
+	-- dry_run formats a copy and only reports whether anything would change.
+	vim.api.nvim_create_autocmd("BufWritePost", {
+		group = augroup("format-check"),
+		callback = function(ev)
+			local formatters, uses_lsp = conform.list_formatters_to_run(ev.buf)
+			if #formatters == 0 and not uses_lsp then
+				return
+			end
+			conform.format(
+				{ bufnr = ev.buf, async = true, dry_run = true },
+				function(err, did_edit)
+					if vim.api.nvim_buf_is_valid(ev.buf) then
+						vim.b[ev.buf].unformatted = not err and did_edit == true
+						vim.cmd.redrawstatus()
+					end
+				end
+			)
+		end,
+	})
+end
+
+-- ============================================================
 -- TESTS
 -- ============================================================
 -- vim-test builds the command; a terminal split runs it, so output keeps its colours and its failures can be read.
@@ -1326,7 +1411,13 @@ local function parseFailures(lines, root)
 		if not path then
 			path, lnum = line:match("^%s*❯ (%S+%.[jt]sx?):(%d+):%d+%s*$")
 		end
-		local dependency = path and (path:match("/vendor/") or path:match("/node_modules/") or path:match("^vendor/") or path:match("^node_modules/"))
+		local dependency = path
+			and (
+				path:match("/vendor/")
+				or path:match("/node_modules/")
+				or path:match("^vendor/")
+				or path:match("^node_modules/")
+			)
 		if path and not dependency then
 			local full = vim.startswith(path, "/") and path or vim.fs.joinpath(root, path)
 			local key = full .. ":" .. lnum
