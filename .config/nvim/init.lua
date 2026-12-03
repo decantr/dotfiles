@@ -2,6 +2,8 @@
 -- Tabs everywhere. See `:help lua-guide`, `:help nvim-defaults`, `:help vim.pack`.
 
 vim.loader.enable()
+-- Experimental in 0.12; drops the hit-enter prompt that a parser install triggers for every message.
+require("vim._core.ui2").enable()
 
 vim.g.mapleader = " "
 vim.g.maplocalleader = " "
