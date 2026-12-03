@@ -21,7 +21,7 @@ press_and_hold = false
 
 [dotfiles]
 "~/.config/mise/config.toml" = "~/.local/src/dotfiles/mise.toml"
-"~/.bashrc" = { mode = "symlink" }
+"~/.bashrc" = { source = "~/.local/src/dotfiles/.bashrc", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.zshrc" = { mode = "symlink" }
 "~/.config/sway/config" = { source = "~/.local/src/dotfiles/.config/sway/config", mode = "symlink", variants = [{ os = "linux" }] }
 "~/.config/foot/foot.ini" = { source = "~/.local/src/dotfiles/.config/foot/foot.ini", mode = "symlink", variants = [{ os = "linux" }] }
