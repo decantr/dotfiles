@@ -1,10 +1,6 @@
 -- Single-file Neovim config. Built-ins first, plugins only when nothing built in does the job.
 -- Tabs everywhere. See `:help lua-guide`, `:help nvim-defaults`, `:help vim.pack`.
 
--- ============================================================
--- OPTIONS
--- ============================================================
-
 vim.loader.enable()
 
 vim.g.mapleader = " "
@@ -20,12 +16,92 @@ end
 
 -- Editor tools live in this folder's mise.toml, off the shell's PATH, so Nvim adds them for itself and its LSPs.
 if vim.fn.executable("mise") == 1 then
-	local res = vim.system({ "mise", "bin-paths", "-C", vim.fn.stdpath("config") }, { text = true }):wait()
+	local config_dir = vim.fn.stdpath("config")
+	local res = vim.system({ "mise", "bin-paths", "-C", config_dir }, { text = true }):wait()
 	if res.code == 0 then
 		local paths = vim.split(vim.trim(res.stdout), "\n", { trimempty = true })
 		vim.env.PATH = table.concat(paths, ":") .. ":" .. vim.env.PATH
+	else
+		vim.notify("mise bin-paths failed: " .. vim.trim(res.stderr), vim.log.levels.ERROR)
 	end
+
+	-- Async so a slow mise never delays startup.
+	vim.system({ "mise", "ls", "-C", config_dir, "--missing", "--local" }, { text = true }, function(ls)
+		local missing = {}
+		for line in vim.gsplit(ls.stdout or "", "\n", { trimempty = true }) do
+			table.insert(missing, line:match("^%S+"))
+		end
+		if #missing > 0 then
+			vim.schedule(function()
+				local msg = "mise tools missing: %s\nRun `mise install -C %s`"
+				vim.notify(msg:format(table.concat(missing, ", "), config_dir), vim.log.levels.WARN)
+			end)
+		end
+	end)
 end
+
+local function augroup(name)
+	return vim.api.nvim_create_augroup("cfg." .. name, { clear = true })
+end
+
+-- ============================================================
+-- PLUGINS
+-- ============================================================
+-- One vim.pack.add so a fresh install asks once. The hook must exist before it to see installs.
+
+-- telescope-fzf-native ships C that has to be compiled after install.
+vim.api.nvim_create_autocmd("PackChanged", {
+	group = augroup("pack"),
+	callback = function(ev)
+		local kind = ev.data.kind
+		if ev.data.spec.name == "telescope-fzf-native.nvim" and (kind == "install" or kind == "update") then
+			if vim.fn.executable("make") == 1 then
+				vim.system({ "make" }, { cwd = ev.data.path }):wait()
+			end
+		end
+
+		-- Grammars are compiled against the plugin, so rebuild them together.
+		if ev.data.spec.name == "nvim-treesitter" and kind == "update" then
+			pcall(vim.cmd, "TSUpdate")
+		end
+	end,
+})
+
+local plugins = {
+	{ src = gh("nvim-treesitter/nvim-treesitter"), version = "main" },
+}
+
+if use_plugins then
+	vim.list_extend(plugins, {
+		{ src = gh("saghen/blink.cmp"), version = vim.version.range("1.*") },
+		gh("romgrk/barbar.nvim"),
+		gh("stevearc/conform.nvim"),
+		gh("nvim-mini/mini.align"),
+		gh("nvim-mini/mini.pairs"),
+		gh("windwp/nvim-ts-autotag"),
+		gh("MagicDuck/grug-far.nvim"),
+		gh("nvim-mini/mini.hipatterns"),
+		gh("vim-test/vim-test"),
+	})
+end
+
+if ui_profile == "telescope" then
+	vim.list_extend(plugins, {
+		gh("nvim-lua/plenary.nvim"),
+		gh("MunifTanjim/nui.nvim"),
+		gh("nvim-telescope/telescope.nvim"),
+		gh("nvim-telescope/telescope-ui-select.nvim"),
+		gh("nvim-telescope/telescope-fzf-native.nvim"),
+		gh("nvim-neo-tree/neo-tree.nvim"),
+		gh("lewis6991/gitsigns.nvim"),
+	})
+end
+
+vim.pack.add(plugins)
+
+-- ============================================================
+-- OPTIONS
+-- ============================================================
 
 vim.o.number = true
 vim.o.relativenumber = true
@@ -242,10 +318,6 @@ end
 -- ============================================================
 -- AUTOCOMMANDS
 -- ============================================================
-
-local function augroup(name)
-	return vim.api.nvim_create_augroup("cfg." .. name, { clear = true })
-end
 
 -- Checked on InsertEnter because an LSP can attach late; LSP and prompt buffers skip it.
 if not use_plugins then
@@ -508,7 +580,6 @@ local servers = {
 }
 
 if use_plugins then
-	vim.pack.add({ { src = gh("saghen/blink.cmp"), version = vim.version.range("1.*") } })
 	require("blink.cmp").setup({
 		keymap = { preset = "enter" },
 		completion = {
@@ -988,24 +1059,6 @@ local function pick(title, items, on_choice)
 	end
 end
 
--- telescope-fzf-native ships C that has to be compiled after install.
-vim.api.nvim_create_autocmd("PackChanged", {
-	group = augroup("pack"),
-	callback = function(ev)
-		local kind = ev.data.kind
-		if ev.data.spec.name == "telescope-fzf-native.nvim" and (kind == "install" or kind == "update") then
-			if vim.fn.executable("make") == 1 then
-				vim.system({ "make" }, { cwd = ev.data.path }):wait()
-			end
-		end
-
-		-- Grammars are compiled against the plugin, so rebuild them together.
-		if ev.data.spec.name == "nvim-treesitter" and kind == "update" then
-			pcall(vim.cmd, "TSUpdate")
-		end
-	end,
-})
-
 vim.api.nvim_create_user_command("PackUpdate", function(o)
 	local names = #o.fargs > 0 and o.fargs or nil
 	vim.pack.update(names, { force = o.bang })
@@ -1048,16 +1101,6 @@ profiles.builtin = function()
 end
 
 profiles.telescope = function()
-	vim.pack.add({
-		gh("nvim-lua/plenary.nvim"),
-		gh("MunifTanjim/nui.nvim"),
-		gh("nvim-telescope/telescope.nvim"),
-		gh("nvim-telescope/telescope-ui-select.nvim"),
-		gh("nvim-telescope/telescope-fzf-native.nvim"),
-		gh("nvim-neo-tree/neo-tree.nvim"),
-		gh("lewis6991/gitsigns.nvim"),
-	})
-
 	local telescope = require("telescope")
 	local t_actions = require("telescope.actions")
 	local action_state = require("telescope.actions.state")
@@ -1272,7 +1315,6 @@ end
 local goToBuffer, previousBuffer, nextBuffer
 
 if use_plugins then
-	vim.pack.add({ gh("romgrk/barbar.nvim") })
 	vim.g.barbar_auto_setup = false
 	require("barbar").setup({
 		animation = false,
@@ -1390,15 +1432,6 @@ end
 -- Formatting runs only on <leader>=; a save checks it instead and the statusline shows "unformatted".
 
 if use_plugins then
-	vim.pack.add({
-		gh("stevearc/conform.nvim"),
-		gh("nvim-mini/mini.align"),
-		gh("nvim-mini/mini.pairs"),
-		gh("windwp/nvim-ts-autotag"),
-		gh("MagicDuck/grug-far.nvim"),
-		gh("nvim-mini/mini.hipatterns"),
-	})
-
 	local conform = require("conform")
 	local bun = { "bun_fmt" }
 	conform.setup({
@@ -1686,7 +1719,6 @@ end
 
 -- Tests need the project's own packages, which a remote server without plugins does not have either.
 if use_plugins then
-	vim.pack.add({ gh("vim-test/vim-test") })
 	vim.g["test#custom_strategies"] = { split = runTest }
 	vim.g["test#strategy"] = "split"
 	-- ng is a project dependency, and its default watch mode never exits.
@@ -1791,10 +1823,8 @@ end, { desc = "help: keymap cheatsheet" })
 -- ============================================================
 -- Nvim ships parsers for c, lua, markdown, query, vim and vimdoc. The rest are
 -- fetched and compiled by nvim-treesitter; `:PackUpdate` refreshes the plugin
--- and the PackChanged hook above rebuilds the grammars.
-vim.pack.add({ { src = gh("nvim-treesitter/nvim-treesitter"), version = "main" } })
-
-require("nvim-treesitter").install({
+-- and the PackChanged hook in PLUGINS rebuilds the grammars.
+local treesitter_parsers = {
 	"bash",
 	"css",
 	"diff",
@@ -1820,7 +1850,14 @@ require("nvim-treesitter").install({
 	"angular",
 	"tsx",
 	"typescript",
-})
+}
+
+-- Without the CLI every parser fails to build, one error each.
+if vim.fn.executable("tree-sitter") == 1 then
+	require("nvim-treesitter").install(treesitter_parsers)
+else
+	vim.notify("tree-sitter CLI not found: parsers not installed", vim.log.levels.WARN)
+end
 
 -- Nvim gives an Angular template the "htmlangular" filetype, recognised from
 -- markers like *ngIf or @if rather than the file name, and it has no parser of
