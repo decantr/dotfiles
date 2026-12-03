@@ -116,6 +116,15 @@ _remove() {
 
 	# --keep-files and --keep-database leave the git side and the data to us
 	if [ "$use_herd" -eq 1 ]; then
+		# workspace:delete leaves dev processes running, which then hold the checkout
+		_info "stopping herd dev processes"
+		for herd_process in dev vite pail queue app; do
+			herd processes:stop "$herd_process" --site="$path" >/dev/null 2>&1
+		done
+		if herd processes --site="$path" --json 2>/dev/null | grep -q '"running":true'; then
+			_info "a herd dev process is still running for $path"
+		fi
+
 		_info "unregistering herd workspace"
 		herd workspace:delete "$branch" --force --keep-files --keep-database \
 			>/dev/null 2>&1 || _info "herd workspace:delete failed, continuing"
