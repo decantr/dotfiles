@@ -57,6 +57,9 @@ _herd_serves() {
 
 # the herd cli asks the app over AppleScript; denied, it writes broken vhosts
 _herd_reachable() {
+	# telling herd anything launches it, and a cold start mid-run wrote an empty fpm config
+	osascript -e 'application "Herd" is running' 2>/dev/null | grep -q true ||
+		_error "herd is not running, start it and wait for it to finish loading"
 	osascript -e 'tell application "Herd" to get version' >/dev/null 2>&1 ||
 		_error "herd blocks Apple events, allow this terminal to control Herd in Privacy & Security > Automation"
 }
