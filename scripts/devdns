@@ -279,12 +279,27 @@ trustCa() {
 	_info "trusted Herd CA from $HOST"
 }
 
+toLower() {
+	printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+confirmNotServer() {
+	local_name="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+	[ "$(toLower "$local_name")" = "$(toLower "$HOST")" ] || return 0
+	printf '!! this machine is %s, the devdns server. Continue? [y/N] ' "$HOST"
+	read -r answer
+	case "$answer" in
+	y | Y) ;;
+	*) _error "stopped, run devdns on the client" ;;
+	esac
+}
+
 case "${1:-}" in
-remote) useRemote ;;
-local) useLocal ;;
-tunnel) openTunnel ;;
+remote) confirmNotServer && useRemote ;;
+local) confirmNotServer && useLocal ;;
+tunnel) confirmNotServer && openTunnel ;;
 status) showStatus ;;
-trust) trustCa ;;
-forward | unforward) forwardPorts "$@" ;;
+trust) confirmNotServer && trustCa ;;
+forward | unforward) confirmNotServer && forwardPorts "$@" ;;
 *) usage ;;
 esac
