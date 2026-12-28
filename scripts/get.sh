@@ -8,6 +8,9 @@
 #
 # curl -fsSL "https://raw.githubusercontent.com/decantr/dotfiles/refs/heads/master/scripts/get.sh" | sh -s -- .zshrc .config/git/config
 #
+# Needs curl, and uses fzf if you have it. Files go in the same place under ~.
+# Asks before replacing a file, and keeps a backup as <file>.<timestamp>
+#
 # Env: REPO, REF, IGNORE
 
 set -e

@@ -1,21 +1,17 @@
 # dotfiles
 
+Config for various Linux and macOS machines, laid out relative to `~` and deployed with
+[mise](https://mise.jdx.dev/dotfiles.html). Usage notes are at the top of each file.
+
+| path                | what                                               |
+| ------------------- | -------------------------------------------------- |
+| `mise.toml`         | what gets deployed, shared by every machine        |
+| `mise.omarchy.toml` | extras for Omarchy machines, deploying `omarchy/`  |
+| `scripts/`          | standalone scripts                                 |
+| `scripts/get.sh`    | install single files without cloning               |
+
 ## single file install
 
-``` sh
+```sh
 curl -fsSL "https://raw.githubusercontent.com/decantr/dotfiles/refs/heads/master/scripts/get.sh" | sh
 ```
-
-Requires `curl`, uses `fzf` or falls back to bash picker. Places files
-relative to the home directory as they are laid out here. Existing files are
-prompted first and backed up on replace.
-
-Alternatively pass a file paths directly
-
-```sh
-curl -fsSL "https://raw.githubusercontent.com/decantr/dotfiles/refs/heads/master/scripts/get.sh" | sh -s -- .foo bar
-
-get.sh foo bar
-```
-
-An existing file is backed up to `<file>.<timestamp>` before it is replaced.
