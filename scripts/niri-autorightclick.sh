@@ -3,9 +3,9 @@
 # Right clicks 20 times a second. Run again to stop. Needs ydotool.
 
 INTERVAL=0.05
-STATE=/tmp/niri-autopress.pid
+STATE=/tmp/niri-autorightclick.pid
 
-notify() { notify-send -u low -h string:x-dunst-stack-tag:autopress "Auto-Press RMB" "$1"; }
+notify() { notify-send -u low -h string:x-dunst-stack-tag:autorightclick "Auto-Press RMB" "$1"; }
 
 if [[ -f "$STATE" ]] && kill -0 "$(cat "$STATE")" 2>/dev/null; then
   kill "$(cat "$STATE")" 2>/dev/null
@@ -22,4 +22,4 @@ rm -f "$STATE"
   done
 ) &
 echo $! >"$STATE"
-notify "Started (RMB every 5ms)"
+notify "Started (RMB every 50ms)"

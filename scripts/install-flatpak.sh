@@ -2,8 +2,8 @@
 #
 # Installs flatpak and adds flathub, on Debian and Arch based distros.
 
-echo "install flatpak? "
-read -r "Continue? (y/N): " confirm
+printf "install flatpak? (y/N): "
+read -r confirm
 
 if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
 	echo "Aborted."
