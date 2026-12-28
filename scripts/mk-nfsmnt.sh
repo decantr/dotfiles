@@ -25,7 +25,9 @@ Wants=network-online.target
 What=${path}
 Where=/mnt/${name}
 Type=nfs
-Options=defaults,_netdev
+Options=vers=4.1,_netdev
+TimeoutSec=10
+ForceUnmount=true
 
 [Install]
 WantedBy=multi-user.target
