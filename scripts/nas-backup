@@ -34,7 +34,9 @@ requireCommands() {
 }
 
 checkSource() {
-	[ "$(findmnt -no UUID -M "$source_root")" = "$source_uuid" ] || _error "$source_root is not the hdd1 btrfs drive"
+	# touching the path triggers the automount, which findmnt also lists
+	ls "$source_root" >/dev/null 2>&1 || _error "$source_root is not reachable"
+	[ "$(findmnt -t btrfs -no UUID -M "$source_root")" = "$source_uuid" ] || _error "$source_root is not the hdd1 btrfs drive"
 }
 
 checkDestination() {
