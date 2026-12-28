@@ -16,7 +16,6 @@ initial_key_repeat = 15
 press_and_hold = false
 
 [bootstrap.macos.defaults]
-"com.apple.finder" = { AppleShowAllFiles = false }
 "com.apple.dock" = { "workspaces-swoosh-animation-off" = true }
 
 [dotfiles]
