@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "decanter.idle",
+  "name": "Idle extras",
+  "version": "2.0.0",
+  "author": "decanter",
+  "description": "Turns the displays off and suspends when idle, alongside omarchy.idle.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

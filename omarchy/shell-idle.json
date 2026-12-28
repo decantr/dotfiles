@@ -1,0 +1,8 @@
+{
+  "idle": {
+    "screensaver": 0,
+    "lock": 1800,
+    "displayOff": 900,
+    "suspend": 1800
+  }
+}

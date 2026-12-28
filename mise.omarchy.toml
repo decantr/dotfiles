@@ -1,0 +1,26 @@
+# Omarchy configs: load with `mise -E omarchy`
+#
+# Run from this repo:
+#   mise -E omarchy dot apply ~/.config                                # hyprland overrides
+#   mise -E omarchy dot apply ~/.config/omarchy/plugins/decanter.idle  # idle plugin
+#   mise -E omarchy dot apply ~/.config/omarchy/shell.json/idle        # idle timings
+#
+# Always pass a path, otherwise mise stops at existing omarchy files.
+#
+# First time setup:
+#   echo 'require("default.hypr.require_optional").module("hypr.custom")' >> ~/.config/hypr/hyprland.lua
+#   echo '. ~/.local/src/dotfiles/.bashrc' >> ~/.bashrc
+#   ln -s ~/.local/src/dotfiles/.config/git/config ~/.gitconfig
+
+[dotfile_groups.omarchy]
+target = "~/.config"
+mode = "symlink-each"
+exclude = ["shell.sh", "shell-idle.json"]
+
+[dotfile_groups.omarchy.entries]
+"~/.config/omarchy/plugins/decanter.idle" = { mode = "symlink" }
+"~/.config/omarchy/shell.json/idle" = { source = "shell-idle.json", merge = true }
+
+[bootstrap.hooks.post-dotfiles]
+description = "Enable Omarchy shell plugins"
+run = "sh ~/.local/src/dotfiles/omarchy/shell.sh"
