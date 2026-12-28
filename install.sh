@@ -1,5 +1,7 @@
 #!/bin/sh
 #
+# Links mise.toml as the global mise config. Needs the repo cloned and mise installed.
+#
 # curl -fsSl "https://raw.githubusercontent.com/decantr/dotfiles/refs/heads/master/install.sh" | sh
 
 set -e

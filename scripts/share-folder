@@ -1,5 +1,9 @@
 #!/bin/sh
-# usage: share-folder [--guest] [--ro] <directory>
+#
+# Shares a folder on the local network over SMB until you press Ctrl+C.
+# Asks for a password unless --guest. --ro makes it read only.
+#
+# Usage: share-folder [--guest] [--ro] <directory>
 
 _info() {
 	echo ":: $(date -u "+%F %T") : $1"

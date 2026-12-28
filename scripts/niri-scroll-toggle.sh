@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+#
+# Switches natural scrolling on or off in niri, for mouse and touchpad.
+
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/niri/dms/scroll.kdl"
 
 notify() { notify-send -u low -h string:x-dunst-stack-tag:scroll-toggle "Scroll Direction" "$1"; }

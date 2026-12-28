@@ -1,5 +1,9 @@
 #!/bin/sh
-# usage: nas-backup [-n]
+#
+# Copies games, videos and emulation from the hdd to the NAS. Never deletes from
+# the NAS, and keeps the last 2 snapshots on the hdd.
+#
+# Usage: nas-backup [-n]   -n shows what would be copied
 
 set -eu
 

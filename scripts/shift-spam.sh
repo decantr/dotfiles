@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+#
+# Taps left shift 4 times a second while switched on. Leave it running and use
+# shift-toggle.sh to switch it on and off. Needs ydotool.
+
 set -euo pipefail
 
 FIFO="${XDG_RUNTIME_DIR:-/tmp}/shift-spam.fifo"

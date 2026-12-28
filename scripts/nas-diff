@@ -1,5 +1,9 @@
 #!/bin/sh
-# usage: nas-diff [-b] [-c] [-x pattern]... <local-dir> <nas-dir>
+#
+# Lists files that are missing from the NAS or differ from the local copy.
+# Changes nothing, and saves the full lists in ~/.local/state/nas-diff.
+#
+# Usage: nas-diff [-b] [-c] [-x pattern]... <local-dir> <nas-dir>
 
 _info() {
 	echo ":: $(date -u "+%F %T") : $1"

@@ -1,7 +1,9 @@
 #!/bin/sh
-# mk-nfsmnt.sh
-# create a
-# Usage: mk-mount.sh <name> <path>
+#
+# Creates systemd units that mount an NFS share at /mnt/<name> when it's used.
+# Writes them to the current folder, move them to /etc/systemd/system.
+#
+# Usage: mk-nfsmnt.sh <name> <host:/path>
 
 if [ $# -ne 2 ]; then
 	echo "usage: $0 <name> <path>"

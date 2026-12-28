@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# install-flatpak.sh - install flatpak and add flathub remote
+# Installs flatpak and adds flathub, on Debian and Arch based distros.
 
 echo "install flatpak? "
 read -r "Continue? (y/N): " confirm

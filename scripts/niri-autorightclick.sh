@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+#
+# Right clicks 20 times a second. Run again to stop. Needs ydotool.
+
 INTERVAL=0.05
 STATE=/tmp/niri-autopress.pid
 

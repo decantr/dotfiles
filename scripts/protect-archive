@@ -1,4 +1,9 @@
 #!/bin/sh
+#
+# Packs folders into archives, with checksums and par2 data to repair them later.
+#
+# Usage: protect-archive pack | protect | verify | repair | recompress, see --help
+
 set -eu
 
 _info() {

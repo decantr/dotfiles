@@ -1,4 +1,12 @@
 #!/bin/sh
+#
+# Pause and resume programs, on sway and niri.
+#
+# Usage:
+#   freeze window            pause or resume the focused window
+#   freeze resume-all        resume every window paused that way
+#   freeze stop <prog>...    pause by name
+#   freeze start <prog>...   resume by name, unless paused by window
 
 # pids frozen by hand, one per line; `start` leaves these alone
 state_file=/tmp/freeze.state

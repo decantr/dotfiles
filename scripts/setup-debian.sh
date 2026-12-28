@@ -1,4 +1,6 @@
 #!/bin/sh
+#
+# Sets up the local apt proxy, then installs the basics and sway on Debian.
 
 # Install Proxy
 if [ ! -f /etc/apt/apt.conf.d/20-localproxy ]; then

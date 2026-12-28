@@ -1,4 +1,8 @@
 #!/bin/sh
+#
+# Use another Mac's Herd .test sites and dev ports from this one, over Tailscale.
+#
+# Usage: devdns remote | local | status, run without arguments for the rest
 
 set -u
 

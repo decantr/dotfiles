@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+#
+# Taps left shift 4 times a second. Run again to stop. Needs ydotool.
+
 KEY=42 # KEY_LEFTSHIFT (54 = right shift)
 INTERVAL=0.25
 STATE=/tmp/niri-autopress.pid

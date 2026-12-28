@@ -1,4 +1,6 @@
 #!/bin/sh
+#
+# Updates Arch and installs the basics.
 
 sudo pacman -Syu
 
