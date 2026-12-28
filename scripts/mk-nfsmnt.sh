@@ -16,6 +16,14 @@ fi
 name="$1"
 path="$2"
 
+# systemd needs the unit name to match the path, which other characters break
+case "$name" in
+"" | *[!a-zA-Z0-9_]*)
+	echo "!! name can only have letters, numbers and _"
+	exit 1
+	;;
+esac
+
 # Generate .mount file
 cat >"mnt-${name}.mount" <<EOF
 [Unit]

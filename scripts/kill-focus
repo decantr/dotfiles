@@ -39,16 +39,16 @@ requireCommands() {
 	done
 }
 
-# sets pid, title and name for the focused window
+# sets pid and name for the focused window
 findFocusedWindow() {
 	local raw
 
 	raw=$(niri msg --json focused-window 2>/dev/null |
 		jq -er 'select(.pid)
-				| "\(.pid)\t\(.title // "…")\t\(first((.app_id, .title, "window")
+				| "\(.pid)\t\(first((.app_id, .title, "window")
 								   | select(. != null and . != "")))"')
 	[[ -n "$raw" ]] || _error "No focused window"
-	IFS=$'\t' read -r pid title name <<<"$raw"
+	IFS=$'\t' read -r pid name <<<"$raw"
 	[[ "$pid" =~ ^[0-9]+$ ]] || _error "No pid for $name"
 }
 
@@ -87,17 +87,14 @@ inGameLaunch() {
 	return 1
 }
 
-# niri reports the XWayland server pid for X11 windows. Resolve the real
-# client pid via _NET_WM_PID so we never SIGKILL the shared X server.
+# niri reports the shared XWayland server for X11 windows, so ask X which
+# client owns the active window, the same way as freeze.
 resolveRealPid() {
-	local esc xid real
-	[[ -z "$title" ]] && return 1
-	esc=$(printf '%s' "$title" | sed 's/[][\.*^$(){}?+|]/\\&/g')
-	xid=$(xdotool search --name "$esc" 2>/dev/null | head -1)
-	[[ -n "$xid" ]] || return 1
-	real=$(xdotool getwindowpid "$xid" 2>/dev/null)
-	[[ "$real" =~ ^[0-9]+$ ]] && { pid="$real"; return 0; }
-	return 1
+	local real
+	real=$(DISPLAY="${DISPLAY:-:0}" xdotool getactivewindow getwindowpid 2>/dev/null)
+	[[ "$real" =~ ^[0-9]+$ ]] || return 1
+	isXwayland "$real" && return 1
+	pid="$real"
 }
 
 uid_is_same() {

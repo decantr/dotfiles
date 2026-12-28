@@ -14,9 +14,17 @@ fi
 
 # Install Mise if not available
 # @todo
+if ! command -v mise >/dev/null 2>&1; then
+	echo "!! No mise"
+	exit 1
+fi
 
-# Remove existing Mise config
-if [ -f ~/.config/mise/config.toml ]; then
+# mise only finds the config from inside the repo
+cd ~/.local/src/dotfiles
+mise trust
+
+# Remove existing Mise config, unless it's already ours
+if [ -f ~/.config/mise/config.toml ] && ! [ ~/.config/mise/config.toml -ef mise.toml ]; then
 	echo ":: Backing up existing \`mise.toml\`"
 
 	mv ~/.config/mise/config.toml ~/.config/mise/config.toml."$(date +%Y%m%d-%H%M%S)"

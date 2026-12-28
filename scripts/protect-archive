@@ -76,6 +76,15 @@ isProtected() {
 	[ -f "$prot/$base.sha256" ] && [ -f "$prot/$base.par2" ]
 }
 
+# protecting a damaged file would replace the data that can repair it
+checkUndamaged() {
+	[ -f "$1" ] || _error "not a file: $1"
+	locateProtection "$1"
+	[ -f "$prot/$base.sha256" ] || return 0
+	(cd "$dir" && sha256sum -c --quiet -- "$prot/$base.sha256") ||
+		_error "$1 doesn't match its checksum, run: $script_name repair $1 (if you changed it yourself, delete $prot/$base.sha256 first)"
+}
+
 protectFile() {
 	file=$1
 	[ -f "$file" ] || _error "not a file: $file"
@@ -202,6 +211,7 @@ protectInPlace() {
 
 	_info "$reason, keeping format: $keep_in"
 	7z t -bso0 -bsp0 -- "$keep_in" || _error "original is damaged: $keep_in"
+	checkUndamaged "$keep_in"
 	protectFile "$keep_in"
 	verifyFile "$keep_in"
 	_info "done: protected $keep_in"
@@ -463,6 +473,7 @@ protect | repair)
 	shift
 	[ $# -ge 1 ] || usage
 	for file in "$@"; do
+		[ "$action" = repair ] || checkUndamaged "$file"
 		"${action}File" "$file"
 	done
 	;;

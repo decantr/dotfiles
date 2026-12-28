@@ -17,7 +17,7 @@ set -e
 
 REPO="${REPO:-decantr/dotfiles}"
 REF="${REF:-master}"
-IGNORE="${IGNORE:-scripts/get.sh install.sh readme.md wip}"
+IGNORE="${IGNORE:-scripts/get.sh install.sh readme.md mise.omarchy.toml omarchy wip}"
 
 API="https://api.github.com/repos/$REPO/git/trees/$REF?recursive=1"
 RAW="https://raw.githubusercontent.com/$REPO/$REF"
