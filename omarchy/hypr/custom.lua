@@ -14,9 +14,8 @@ hl.config({
 	},
 })
 
--- Bindings ---------------------------------------------------------------------
--- o.bind("SUPER + SHIFT + R", "SSH", "foot -e ssh server")
--- o.rebind("SUPER + F", "File manager", { launch = "nautilus" })
+-- Bindings and layout ----------------------------------------------------------
+require("hypr.keybinds")
 
 -- Window rules -----------------------------------------------------------------
 -- o.window("qemu", { workspace = "5" })
