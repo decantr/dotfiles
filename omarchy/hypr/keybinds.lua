@@ -101,8 +101,7 @@ local function cycle_layout()
 	end
 end
 
--- Shrink and grow also work in the scrolling layout, on the column width. The
--- other master keys do nothing there.
+-- Some keys do one thing in the master layout and another in scrolling
 local function by_layout(master, scrolling)
 	return function()
 		run(layout() == "scrolling" and scrolling or master)
@@ -149,8 +148,9 @@ o.rebind("SUPER + CTRL + F", "Full screen", hl.dsp.window.fullscreen({ mode = "f
 
 o.rebind("SUPER + CTRL + H", "Shrink master", by_layout(msg("mfact -0.05"), msg("colresize -0.05")), { repeating = true })
 o.rebind("SUPER + CTRL + L", "Grow master", by_layout(msg("mfact +0.05"), msg("colresize +0.05")), { repeating = true })
-o.rebind("SUPER + CTRL + J", "Fewer masters", msg("removemaster"))
-o.rebind("SUPER + CTRL + K", "More masters", msg("addmaster"))
+-- Scrolling: join the column on that side, or move out of a shared one
+o.rebind("SUPER + CTRL + J", "Fewer masters / join or leave column right", by_layout(msg("removemaster"), msg("consume_or_expel next")))
+o.rebind("SUPER + CTRL + K", "More masters / join or leave column left", by_layout(msg("addmaster"), msg("consume_or_expel prev")))
 o.rebind("SUPER + CTRL + RETURN", "Promote to master", msg("swapwithmaster auto"))
 o.bind("SUPER + CTRL + Y", "Cycle layout", cycle_layout)
 
