@@ -118,6 +118,32 @@ for name, to in pairs({ H = { "l", "left" }, J = { "d", "down" }, K = { "u", "up
 	o.rebind("SUPER + SHIFT + " .. name, "Move window " .. to[2], hl.dsp.window.swap({ direction = to[1] }))
 end
 
+-- In the master layout, J and K follow the stack order like dwm, so they go
+-- through the master too. By direction, the master has nothing above or below.
+for name, to in pairs({ J = { "next", "down", "d" }, K = { "prev", "up", "u" } }) do
+	local focus = by_layout(msg("cycle" .. to[1]), hl.dsp.focus({ direction = to[3] }))
+	o.rebind(
+		"SUPER + " .. name,
+		"Focus window " .. to[2] .. " the stack",
+		function()
+			local window = hl.get_active_window()
+			if window and window.floating then
+				-- not in the stack, so the layout can't move on from it
+				run(hl.dsp.window.cycle_next({ next = to[1] == "next" }))
+			else
+				run(focus)
+			end
+		end,
+		{ repeating = true }
+	)
+	o.rebind(
+		"SUPER + SHIFT + " .. name,
+		"Move window " .. to[2] .. " the stack",
+		by_layout(msg("swap" .. to[1]), hl.dsp.window.swap({ direction = to[3] })),
+		{ repeating = true }
+	)
+end
+
 o.rebind("SUPER + SHIFT + SPACE", "Toggle window floating", hl.dsp.window.float({ action = "toggle" }))
 o.rebind("SUPER + CTRL + F", "Full screen", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 
