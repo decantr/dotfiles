@@ -52,3 +52,5 @@
 		&& git cd \"$curbranch\" \
 		&& ( ([[ $dirty ]] && git stash pop) || echo &> /dev/null ) \
 	"
+[tag]
+	gpgSign = true
