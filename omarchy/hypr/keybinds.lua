@@ -162,6 +162,7 @@ for workspace = 1, 9 do
 	)
 end
 hl.unbind("SUPER + SHIFT + code:19")
+o.rebind("SUPER + TAB", "Last workspace", hl.dsp.focus({ workspace = "previous_per_monitor" }))
 o.rebind("SUPER + CTRL + LEFT", "Previous workspace", hl.dsp.focus({ workspace = "m-1" }))
 o.rebind("SUPER + CTRL + RIGHT", "Next workspace", hl.dsp.focus({ workspace = "m+1" }))
 
@@ -197,6 +198,8 @@ app_key("SUPER + SLASH", "Toggle comment (Ctrl+/)", send("CTRL", "slash"))
 app_key("SUPER + comma", "App settings", send("CTRL", "comma"))
 app_key("SUPER + bracketleft", "Back", send("ALT", "Left"))
 app_key("SUPER + bracketright", "Forward", send("ALT", "Right"))
+app_key("SUPER + SHIFT + G", "Find previous", send("CTRL SHIFT", "G"))
+app_key("SUPER + SHIFT + S", "Save as", send("CTRL SHIFT", "S"))
 app_key("SUPER + SHIFT + Z", "Redo", send("CTRL SHIFT", "Z"))
 app_key("SUPER + SHIFT + T", "Reopen tab", send("CTRL SHIFT", "T"))
 app_key("SUPER + SHIFT + P", "Command palette", send("CTRL SHIFT", "P"))
@@ -216,6 +219,22 @@ key("SUPER + SHIFT + RIGHT", "Select to end of line", "SHIFT", "End")
 key("SUPER + SHIFT + UP", "Select to top", "CTRL SHIFT", "Home")
 key("SUPER + SHIFT + DOWN", "Select to bottom", "CTRL SHIFT", "End")
 
+key("SUPER + SHIFT + V", "Paste without formatting", "CTRL SHIFT", "V")
+
+-- Left Option only, the right one is for dictation
+key("ALT + LEFT", "Back a word", "CTRL", "Left")
+key("ALT + RIGHT", "Forward a word", "CTRL", "Right")
+key("ALT + SHIFT + LEFT", "Select back a word", "CTRL SHIFT", "Left")
+key("ALT + SHIFT + RIGHT", "Select forward a word", "CTRL SHIFT", "Right")
+o.rebind("ALT + BACKSPACE", "Delete word", function()
+	send(in_terminal() and "ALT" or "CTRL", "BackSpace")()
+end, { repeating = true })
+
+-- Cmd + click is Ctrl + click. Dragging still moves the window, once the
+-- pointer has gone further than the threshold.
+hl.config({ binds = { drag_threshold = 10 } })
+o.bind("SUPER + mouse:272", "Ctrl + click", send("CTRL", "mouse:272"), { click = true })
+
 app_key("SUPER + BACKSPACE", "Delete to start of line", function()
 	send("SHIFT", "Home")()
 	hl.timer(send("", "BackSpace"), { timeout = 80, type = "oneshot" })
@@ -230,7 +249,7 @@ for _, keys in ipairs({
 	-- its layout switcher can't get back to master
 	"SUPER + ALT + L", "XF86Display",
 
-	"SUPER + I", "SUPER + SHIFT + I", "SUPER + TAB", "SUPER + SHIFT + TAB",
+	"SUPER + I", "SUPER + SHIFT + I", "SUPER + SHIFT + TAB",
 	"SUPER + HOME", "SUPER + ALT + HOME", "SUPER + ALT + S", "SUPER + ALT + code:61", "SUPER + ALT + SLASH",
 	"SUPER + CTRL + T", "SUPER + CTRL + ALT + T", "SUPER + CTRL + ALT + W", "CTRL + ALT + DELETE",
 
@@ -239,7 +258,7 @@ for _, keys in ipairs({
 	"CTRL + ALT + space",
 
 	-- web apps
-	"SUPER + SHIFT + C", "SUPER + SHIFT + G", "SUPER + SHIFT + X", "SUPER + SHIFT + Y",
+	"SUPER + SHIFT + C", "SUPER + SHIFT + X", "SUPER + SHIFT + Y",
 	"SUPER + SHIFT + ALT + A", "SUPER + SHIFT + ALT + E", "SUPER + SHIFT + ALT + G", "SUPER + SHIFT + ALT + M",
 	"SUPER + SHIFT + ALT + X", "SUPER + SHIFT + CTRL + G",
 
