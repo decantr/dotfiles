@@ -1,0 +1,25 @@
+#!/bin/bash
+#
+# Keeps the lock screen on for 60 seconds instead of Omarchy's 5.
+# There's no setting for it, so this edits Omarchy's lock screen after updates.
+#
+# Run it by hand with `omarchy-hook post-update`
+
+seconds=60
+file="${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/lock/Service.qml"
+ms=$((seconds * 1000))
+
+# idleMs is the normal delay, resumeMs the one after a suspend
+count() { grep -cE "readonly property int (idleMs|resumeMs): $1\$" "$file"; }
+
+if [[ $(count '[0-9]+') != 2 ]]; then
+	echo "lock-display-delay: Omarchy's lock screen has changed, skipping" >&2
+	omarchy-notification-send "Lock screen delay not applied" "Omarchy's lock screen has changed, check the lock-display-delay hook"
+	exit 1
+fi
+
+[[ $(count "$ms") == 2 ]] && exit 0
+
+sudo sed -i -E "s/(readonly property int (idleMs|resumeMs): )[0-9]+\$/\1$ms/" "$file" || exit 1
+echo "Lock screen now stays on for $seconds seconds"
+omarchy-restart-shell
