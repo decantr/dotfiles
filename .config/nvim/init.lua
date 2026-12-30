@@ -382,7 +382,9 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 vim.api.nvim_create_autocmd("BufReadPost", {
 	group = augroup("last-position"),
 	callback = function(ev)
-		if vim.list_contains({ "gitcommit", "gitrebase" }, vim.bo[ev.buf].filetype) then
+		-- 'filetype' is still empty here: Nvim registers its detection after this file.
+		local filetype = vim.filetype.match({ buf = ev.buf })
+		if vim.list_contains({ "gitcommit", "gitrebase" }, filetype) then
 			return
 		end
 		local mark = vim.api.nvim_buf_get_mark(ev.buf, '"')
