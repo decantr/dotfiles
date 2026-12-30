@@ -110,6 +110,7 @@ vim.o.relativenumber = true
 vim.o.signcolumn = "yes"
 vim.o.cursorline = true
 vim.o.scrolloff = 8
+vim.o.scrolloffpad = 1
 vim.o.smoothscroll = true
 vim.o.wrap = false
 vim.o.breakindent = true
@@ -260,7 +261,12 @@ function _G.statusFormat()
 	return vim.b.unformatted and "unformatted  " or ""
 end
 
+function _G.statusHost()
+	return vim.env.SSH_CONNECTION and " " .. vim.uv.os_gethostname() .. " " or ""
+end
+
 vim.o.statusline = table.concat({
+	"%#StatusLineRemote#%{v:lua.statusHost()}%*",
 	" %<%f %h%m%r",
 	"%=",
 	"%#DiagnosticWarn#%{v:lua.statusFormat()}%*",
@@ -278,7 +284,11 @@ vim.o.statusline = table.concat({
 
 local map = vim.keymap.set
 
-map("n", "<Esc>", "<cmd>nohlsearch<CR>", { desc = "search: clear highlight" })
+map("n", "<Esc>", function()
+	vim.cmd.nohlsearch()
+	-- <C-l> clears these by default, but it moves between windows here.
+	vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace("nvim.multicursor"), 0, -1)
+end, { desc = "search: clear highlight and multicursors" })
 
 map("n", "<C-h>", "<C-w><C-h>", { desc = "window: focus left (alias for `<C-w>h`)" })
 map("n", "<C-j>", "<C-w><C-j>", { desc = "window: focus lower (alias for `<C-w>j`)" })
@@ -332,8 +342,8 @@ if not use_plugins then
 	})
 end
 
-vim.api.nvim_create_autocmd("TextYankPost", {
-	group = augroup("yank"),
+vim.api.nvim_create_autocmd({ "TextYankPost", "TextPutPost" }, {
+	group = augroup("yank-put"),
 	callback = function()
 		vim.hl.hl_op()
 	end,
@@ -365,16 +375,6 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 			return
 		end
 		vim.fn.mkdir(vim.fs.dirname(ev.match), "p")
-	end,
-})
-
--- 'autoread' only acts when Nvim checks, and it does not check on focus or after a terminal by itself.
-vim.api.nvim_create_autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
-	group = augroup("checktime"),
-	callback = function()
-		if vim.o.buftype ~= "nofile" then
-			vim.cmd.checktime()
-		end
 	end,
 })
 
@@ -751,7 +751,9 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
 			local function useLspFolds()
 				-- [0] scopes the window value to this buffer, so other buffers in the window keep treesitter folds.
-				vim.wo[vim.api.nvim_get_current_win()][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
+				local win_options = vim.wo[vim.api.nvim_get_current_win()][0]
+				win_options.foldexpr = "v:lua.vim.lsp.foldexpr()"
+				win_options.foldtext = "v:lua.vim.lsp.foldtext()"
 			end
 
 			vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buf = ev.buf, callback = useLspFolds })
@@ -1060,20 +1062,6 @@ local function pick(title, items, on_choice)
 		on_choice(choice, lnum)
 	end
 end
-
-vim.api.nvim_create_user_command("PackUpdate", function(o)
-	local names = #o.fargs > 0 and o.fargs or nil
-	vim.pack.update(names, { force = o.bang })
-end, {
-	nargs = "*",
-	bang = true,
-	desc = "update plugins; ! skips the review buffer",
-	complete = function()
-		return vim.tbl_map(function(plugin)
-			return plugin.spec.name
-		end, vim.pack.get())
-	end,
-})
 
 local profiles = {}
 
@@ -1823,13 +1811,12 @@ end, { desc = "help: keymap cheatsheet" })
 -- ============================================================
 -- TREESITTER
 -- ============================================================
--- Nvim ships parsers for c, lua, markdown, query, vim and vimdoc. The rest are
--- fetched and compiled by nvim-treesitter; `:PackUpdate` refreshes the plugin
+-- Nvim ships parsers for c, diff, lua, markdown, query, vim and vimdoc. The rest are
+-- fetched and compiled by nvim-treesitter; `:packupdate` refreshes the plugin
 -- and the PackChanged hook in PLUGINS rebuilds the grammars.
 local treesitter_parsers = {
 	"bash",
 	"css",
-	"diff",
 	"dockerfile",
 	"html",
 	"javascript",
