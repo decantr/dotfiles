@@ -335,7 +335,7 @@ end
 vim.api.nvim_create_autocmd("TextYankPost", {
 	group = augroup("yank"),
 	callback = function()
-		vim.hl.on_yank()
+		vim.hl.hl_op()
 	end,
 })
 
@@ -397,7 +397,7 @@ vim.api.nvim_create_autocmd("FileType", {
 	pattern = { "help", "qf", "man", "checkhealth", "nvim-pack" },
 	callback = function(ev)
 		vim.bo[ev.buf].buflisted = false
-		map("n", "q", "<cmd>close<CR>", { buffer = ev.buf, silent = true, desc = "window: close" })
+		map("n", "q", "<cmd>close<CR>", { buf = ev.buf, silent = true, desc = "window: close" })
 	end,
 })
 
@@ -483,11 +483,11 @@ local servers = {
 				return
 			end
 			vim.api.nvim_create_autocmd("DiagnosticChanged", {
-				buffer = bufnr,
+				buf = bufnr,
 				once = true,
 				callback = function()
 					if not client:is_stopped() and not vim.bo[bufnr].modified then
-						client:notify("textDocument/didSave", { textDocument = { uri = vim.uri_from_bufnr(bufnr) } })
+						client:notify("textDocument/didSave", { textDocument = { uri = vim.uri.from_buf(bufnr) } })
 					end
 				end,
 			})
@@ -696,20 +696,20 @@ vim.api.nvim_create_autocmd("LspAttach", {
 				"n",
 				"gd",
 				vim.lsp.buf.definition,
-				{ buffer = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" }
+				{ buf = ev.buf, desc = "lsp: go to definition (alias for `<C-]>`)" }
 			)
 		end
 
 		if client:supports_method("textDocument/declaration") then
-			map("n", "gD", vim.lsp.buf.declaration, { buffer = ev.buf, desc = "lsp: go to declaration" })
+			map("n", "gD", vim.lsp.buf.declaration, { buf = ev.buf, desc = "lsp: go to declaration" })
 		end
 
 		if not use_plugins and client:supports_method("textDocument/signatureHelp") then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.signature", { clear = false })
-			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
+			vim.api.nvim_clear_autocmds({ group = group, buf = ev.buf })
 			vim.api.nvim_create_autocmd("InsertCharPre", {
 				group = group,
-				buffer = ev.buf,
+				buf = ev.buf,
 				callback = function()
 					local float = vim.b[ev.buf].lsp_floating_preview
 					local is_open = float ~= nil and vim.api.nvim_win_is_valid(float)
@@ -725,15 +725,15 @@ vim.api.nvim_create_autocmd("LspAttach", {
 
 		if client:supports_method("textDocument/documentHighlight") then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.highlight", { clear = false })
-			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
+			vim.api.nvim_clear_autocmds({ group = group, buf = ev.buf })
 			vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
 				group = group,
-				buffer = ev.buf,
+				buf = ev.buf,
 				callback = vim.lsp.buf.document_highlight,
 			})
 			vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
 				group = group,
-				buffer = ev.buf,
+				buf = ev.buf,
 				callback = vim.lsp.buf.clear_references,
 			})
 		end
@@ -741,20 +741,20 @@ vim.api.nvim_create_autocmd("LspAttach", {
 		if client:supports_method("textDocument/codeLens") then
 			vim.lsp.codelens.enable(true, { bufnr = ev.buf })
 
-			map("n", "<leader>cL", vim.lsp.codelens.run, { buffer = ev.buf, desc = "lsp: run code lens" })
+			map("n", "<leader>cL", vim.lsp.codelens.run, { buf = ev.buf, desc = "lsp: run code lens" })
 		end
 
 		-- Blade only: the treesitter foldexpr set in OPTIONS covers every grammar that ships a folds query.
 		if client:supports_method("textDocument/foldingRange") and vim.bo[ev.buf].filetype == "blade" then
 			local group = vim.api.nvim_create_augroup("cfg.lsp.fold", { clear = false })
-			vim.api.nvim_clear_autocmds({ group = group, buffer = ev.buf })
+			vim.api.nvim_clear_autocmds({ group = group, buf = ev.buf })
 
 			local function useLspFolds()
 				-- [0] scopes the window value to this buffer, so other buffers in the window keep treesitter folds.
 				vim.wo[vim.api.nvim_get_current_win()][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
 			end
 
-			vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buffer = ev.buf, callback = useLspFolds })
+			vim.api.nvim_create_autocmd("BufWinEnter", { group = group, buf = ev.buf, callback = useLspFolds })
 			if vim.api.nvim_get_current_buf() == ev.buf then
 				useLspFolds()
 			end
@@ -764,7 +764,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			map("n", "<leader>th", function()
 				local enabled = vim.lsp.inlay_hint.is_enabled({ bufnr = ev.buf })
 				vim.lsp.inlay_hint.enable(not enabled, { bufnr = ev.buf })
-			end, { buffer = ev.buf, desc = "lsp: toggle inlay hints" })
+			end, { buf = ev.buf, desc = "lsp: toggle inlay hints" })
 		end
 	end,
 })
@@ -1169,7 +1169,7 @@ profiles.telescope = function()
 				default_text = last_query,
 				attach_mappings = function(prompt_bufnr)
 					vim.api.nvim_create_autocmd("BufLeave", {
-						buffer = prompt_bufnr,
+						buf = prompt_bufnr,
 						once = true,
 						callback = function()
 							local line = vim.api.nvim_buf_get_lines(prompt_bufnr, 0, 1, false)[1] or ""
@@ -1197,7 +1197,7 @@ profiles.telescope = function()
 		attach_to_untracked = true,
 		on_attach = function(bufnr)
 			local function bufMap(mode, lhs, rhs, desc)
-				map(mode, lhs, rhs, { buffer = bufnr, desc = desc })
+				map(mode, lhs, rhs, { buf = bufnr, desc = desc })
 			end
 
 			-- Diff mode keeps its own ]c and [c.
