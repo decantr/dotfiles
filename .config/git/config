@@ -42,6 +42,8 @@
 	forget-list="!git fetch -p && git branch -vv | awk '/: gone]/{print $1}'"
 	forget-all="!git fetch -p && git branch -vv | awk '/: gone]/{print $1}' | xargs git branch -D"
 
+	a-php="add app/ tests/ resources/ database/ routes/"
+
 	dmp="! \
 		curbranch=\"$(git branch --show-current)\" \
 		dirty=\"$(git status -s --untracked-files=no --ignore-submodules=dirty)\" \
