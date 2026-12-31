@@ -32,6 +32,9 @@ sudo apt install -y \
 	sway \
 	swayidle \
 	swaylock \
+	wmenu \
+	j4-dmenu-desktop \
+	wtype \
 	brightnessctl \
 	foot \
 	grim \
